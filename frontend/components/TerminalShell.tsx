@@ -125,7 +125,18 @@ type ApiTrade = {
   price: string;
   quantity: string;
   executed_at: string;
+  buyerId?: string;
+  sellerId?: string;
 };
+
+function comparePriceDesc(left: string, right: string): number {
+  const leftPrice = Number(left);
+  const rightPrice = Number(right);
+  if (!Number.isFinite(leftPrice) || !Number.isFinite(rightPrice) || leftPrice === rightPrice) {
+    return 0;
+  }
+  return rightPrice > leftPrice ? 1 : -1;
+}
 type ApiOrder = {
   id: number;
   market_id: number;
@@ -525,6 +536,7 @@ export function TerminalShell() {
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const notificationId = useRef(1);
+  const askListRef = useRef<HTMLDivElement>(null);
   const utilityRef = useRef<HTMLDivElement>(null);
   const [historyTab, setHistoryTab] = useState<HistoryTab>("Open orders");
   const [connection, setConnection] = useState("connecting");
@@ -790,6 +802,12 @@ export function TerminalShell() {
       active = false;
     };
   }, [selectedMarketId, refreshVersion, liveVersion]);
+
+  useEffect(() => {
+    const node = askListRef.current;
+    if (!node) return;
+    node.scrollTop = node.scrollHeight;
+  }, [orderBook.asks, selectedMarketId]);
 
   useEffect(() => {
     if (!user) {
@@ -1161,7 +1179,7 @@ export function TerminalShell() {
       return marketTrades.length === 0 ? (
         <div className="empty-state">
           <strong>No executed trades</strong>
-          <p>Internal market executions will appear here.</p>
+          <p>Completed trades from every account on this market appear here.</p>
         </div>
       ) : (
         <div className="recent-trades">
@@ -1169,7 +1187,9 @@ export function TerminalShell() {
             <div key={`${trade.executed_at}-${index}`}>
               <span>{compactAmount(trade.price)}</span>
               <span>{compactAmount(trade.quantity)}</span>
-              <time>{new Date(trade.executed_at).toLocaleTimeString()}</time>
+              <span>
+                {trade.buyerId || "--------"} / {trade.sellerId || "--------"}
+              </span>
             </div>
           ))}
         </div>
@@ -1277,9 +1297,17 @@ export function TerminalShell() {
     return null;
   };
 
+  const bookAsks = [...orderBook.asks].sort((left, right) =>
+    comparePriceDesc(left.price, right.price),
+  );
+  const bookBids = [...orderBook.bids].sort((left, right) =>
+    comparePriceDesc(left.price, right.price),
+  );
+  const bestAsk = bookAsks.at(-1);
+  const bestBid = bookBids[0];
   const spread =
-    orderBook.bids[0] && orderBook.asks[0]
-      ? Number(orderBook.asks[0].price) - Number(orderBook.bids[0].price)
+    bestAsk && bestBid
+      ? Number(bestAsk.price) - Number(bestBid.price)
       : null;
   const searchText = searchQuery.trim().toLowerCase();
   const searchablePages: AuthReturnPage[] = [
@@ -1592,8 +1620,8 @@ export function TerminalShell() {
                 <span>Size ({chartBaseAsset})</span>
                 <span>User</span>
               </div>
-              <div className="book-rows">
-                {isTradableMarket && orderBook.asks.map((level) => (
+              <div className="book-rows asks" ref={askListRef}>
+                {isTradableMarket && bookAsks.map((level) => (
                   <button
                     className="book-row ask"
                     key={`ask-${level.orderId ?? level.price}`}
@@ -1605,7 +1633,7 @@ export function TerminalShell() {
                     <span className="user-code">{level.userId || "--------"}</span>
                   </button>
                 ))}
-                {isTradableMarket && orderBook.asks.length === 0 && (
+                {isTradableMarket && bookAsks.length === 0 && (
                   <p className="empty">
                     No resting asks. Open sell orders appear here; completed trades are listed below.
                   </p>
@@ -1620,7 +1648,7 @@ export function TerminalShell() {
                 <span>{chartQuoteAsset}</span>
               </div>
               <div className="book-rows">
-                {isTradableMarket && orderBook.bids.map((level) => (
+                {isTradableMarket && bookBids.map((level) => (
                   <button
                     className="book-row bid"
                     key={`bid-${level.orderId ?? level.price}`}
@@ -1632,27 +1660,32 @@ export function TerminalShell() {
                     <span className="user-code">{level.userId || "--------"}</span>
                   </button>
                 ))}
-                {isTradableMarket && orderBook.bids.length === 0 && (
+                {isTradableMarket && bookBids.length === 0 && (
                   <p className="empty">
                     No resting bids. Open buy orders appear here; completed trades are listed below.
                   </p>
                 )}
               </div>
+              <h3 className="book-section-title">Completed trades</h3>
               <div className="recent-header">
-                <h3>Recent internal trades</h3>
                 <span>Price</span>
-                <span>Amount</span>
+                <span>Size</span>
+                <span>Buyer / seller</span>
               </div>
               <div className="recent-trades">
-                {marketTrades.slice(0, 5).map((trade, index) => (
+                {marketTrades.map((trade, index) => (
                   <div key={`${trade.executed_at}-${index}`}>
                     <span>{compactAmount(trade.price)}</span>
                     <span>{compactAmount(trade.quantity)}</span>
-                    <time>{new Date(trade.executed_at).toLocaleTimeString()}</time>
+                    <span>
+                      {trade.buyerId || "--------"} / {trade.sellerId || "--------"}
+                    </span>
                   </div>
                 ))}
                 {marketTrades.length === 0 && (
-                  <p className="empty">No completed trades stored yet.</p>
+                  <p className="empty">
+                    No completed trades on this market yet. Executions from every account stay here.
+                  </p>
                 )}
               </div>
             </aside>

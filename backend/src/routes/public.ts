@@ -1,5 +1,6 @@
 import { Router, type Request, type Response } from 'express';
 import { dbPool } from '../config/db.js';
+import { ensureUserPublicIds } from '../auth/public-id.js';
 import { loadRestingBook } from '../market/resting-book.js';
 
 const router = Router();
@@ -90,11 +91,18 @@ router.get('/trades/:marketId', async (req: Request, res: Response) => {
       return;
     }
 
+    await ensureUserPublicIds();
     const tradesResult = await dbPool.query(
-      `SELECT price, quantity, executed_at
-       FROM trades
-       WHERE market_id = $1
-       ORDER BY executed_at DESC
+      `SELECT t.price,
+              t.quantity,
+              t.executed_at,
+              buyer.public_id AS "buyerId",
+              seller.public_id AS "sellerId"
+       FROM trades t
+       JOIN users buyer ON buyer.id = t.buyer_id
+       JOIN users seller ON seller.id = t.seller_id
+       WHERE t.market_id = $1
+       ORDER BY t.executed_at DESC
        LIMIT 50`,
       [marketId],
     );

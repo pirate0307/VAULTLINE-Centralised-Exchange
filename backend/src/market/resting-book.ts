@@ -45,8 +45,15 @@ export async function loadRestingBook(marketId: number): Promise<{
     else asks.push(order);
   }
 
+  const highestFirst = (left: BookOrder, right: BookOrder) => {
+    const leftPrice = Number(left.price);
+    const rightPrice = Number(right.price);
+    if (leftPrice === rightPrice) return 0;
+    return rightPrice > leftPrice ? 1 : -1;
+  };
+
   return {
-    bids: bids.slice(0, 40),
-    asks: asks.reverse().slice(0, 40),
+    bids: bids.sort(highestFirst).slice(0, 80),
+    asks: asks.sort(highestFirst).slice(0, 80),
   };
 }

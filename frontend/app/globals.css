@@ -370,6 +370,27 @@ input {
   overflow: auto;
 }
 
+.book-rows.asks {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+
+.book-row.ask .user-code,
+.book-row.bid .user-code {
+  color: var(--text-muted);
+}
+
+.book-section-title {
+  margin: 12px 18px 4px;
+  font-size: 13px;
+}
+
+.recent-header,
+.recent-trades div {
+  grid-template-columns: 0.8fr 0.7fr 1.5fr;
+}
+
 .book-row .user-code {
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.03em;
