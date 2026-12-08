@@ -550,7 +550,7 @@ export function TerminalShell() {
     resetField,
     getValues,
     watch,
-    formState: { errors, dirtyFields },
+    formState: { errors },
   } = useForm<OrderValues>({
     resolver: zodResolver(orderSchema),
     defaultValues: { price: "", amount: "" },
@@ -834,24 +834,6 @@ export function TerminalShell() {
   }, [user]);
 
   useEffect(() => {
-    if (!selectedMarket || dirtyFields.price) return;
-    const referencePrice = externalPrice ?? selectedMarket.lastPrice;
-    if (referencePrice) {
-      setValue(
-        "price",
-        formatPricePrecision(referencePrice, selectedMarket.pricePrecision),
-      );
-    }
-  }, [
-    dirtyFields.price,
-    externalPrice,
-    selectedMarket?.lastPrice,
-    selectedMarket?.marketId,
-    selectedMarket?.pricePrecision,
-    setValue,
-  ]);
-
-  useEffect(() => {
     if (!selectedMarketId) {
       setConnection("not connected");
       return;
@@ -938,6 +920,7 @@ export function TerminalShell() {
             customEvent.detail.price,
             selectedMarket.pricePrecision,
           ),
+          { shouldDirty: true, shouldValidate: true },
         );
         setNotice("VAULTLINE price copied into the limit price.");
       }
@@ -1052,6 +1035,7 @@ export function TerminalShell() {
     setValue(
       "price",
       formatPricePrecision(bookPrice, selectedMarket?.pricePrecision ?? 2),
+      { shouldDirty: true, shouldValidate: true },
     );
     setNotice(`Price ${bookPrice} loaded from the VAULTLINE order book.`);
   };
@@ -1741,6 +1725,11 @@ export function TerminalShell() {
                     <input
                       inputMode="decimal"
                       autoComplete="off"
+                      placeholder={
+                        externalPrice
+                          ? `Reference ${compactAmount(externalPrice)}`
+                          : "Your price"
+                      }
                       {...register("price")}
                       disabled={!isTradableMarket}
                       aria-invalid={Boolean(errors.price)}
