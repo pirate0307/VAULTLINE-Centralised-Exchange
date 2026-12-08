@@ -2,6 +2,7 @@ import { Router, type Request, type Response } from 'express';
 import Big from 'big.js';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
+import { confirmAccountPassword } from '../auth/confirm-password.js';
 import { dbPool } from '../config/db.js';
 import { getAuthenticatedUserId, requireAuth } from '../middleware/auth.js';
 
@@ -109,9 +110,10 @@ router.post('/offers', requireAuth, async (req: Request, res: Response): Promise
     res.status(400).json({ error: 'Choose the crypto asset being advertised. Price is quoted in USDT.' });
     return;
   }
+  const userId = getAuthenticatedUserId(res);
+  if (!(await confirmAccountPassword(res, userId, req.body?.password))) return;
   const client = await dbPool.connect();
   try {
-    const userId = getAuthenticatedUserId(res);
     await client.query('BEGIN');
     const cryptoId = await assetId(client, parsed.data.symbol);
     const quoteId = await usdtId(client);
@@ -208,9 +210,10 @@ router.post('/offers/:id/take', requireAuth, async (req: Request, res: Response)
     res.status(400).json({ error: 'Enter a valid offer and amount' });
     return;
   }
+  const userId = getAuthenticatedUserId(res);
+  if (!(await confirmAccountPassword(res, userId, req.body?.password))) return;
   const client = await dbPool.connect();
   try {
-    const userId = getAuthenticatedUserId(res);
     await client.query('BEGIN');
     const offerResult = await client.query(
       `SELECT id, user_id, asset_id, side, price, remaining, status
@@ -310,9 +313,10 @@ router.post('/trades/:id/release', requireAuth, async (req: Request, res: Respon
     res.status(400).json({ error: 'Trade id is required' });
     return;
   }
+  const userId = getAuthenticatedUserId(res);
+  if (!(await confirmAccountPassword(res, userId, req.body?.password))) return;
   const client = await dbPool.connect();
   try {
-    const userId = getAuthenticatedUserId(res);
     await client.query('BEGIN');
     const tradeResult = await client.query(
       `SELECT t.id, t.buyer_id, t.seller_id, t.asset_id, t.amount, t.price, t.status, o.side

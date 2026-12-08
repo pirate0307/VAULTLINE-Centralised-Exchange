@@ -84,6 +84,7 @@ export function FuturesPage({
   const [side, setSide] = useState<"LONG" | "SHORT">("LONG");
   const [leverage, setLeverage] = useState("2");
   const [quantity, setQuantity] = useState("");
+  const [accountPassword, setAccountPassword] = useState("");
   const { error, notice, setError, setNotice } = useNotice();
   const [refreshKey, setRefreshKey] = useState(0);
   const load = () => setRefreshKey((value) => value + 1);
@@ -110,7 +111,7 @@ export function FuturesPage({
     try {
       const result = await apiRequest<{ entryPrice: string; margin: string }>("/api/futures/positions", {
         method: "POST",
-        body: JSON.stringify({ marketId, side, leverage, quantity }),
+        body: JSON.stringify({ marketId, side, leverage, quantity, password: accountPassword }),
       });
       setNotice(`Opened at ${result.entryPrice}. Margin locked: ${result.margin}.`);
       setQuantity("");
@@ -159,6 +160,10 @@ export function FuturesPage({
               Quantity
               <input value={quantity} onChange={(event) => setQuantity(event.target.value)} inputMode="decimal" required />
             </label>
+            <label>
+              Re-enter password
+              <input type="password" autoComplete="current-password" value={accountPassword} onChange={(event) => setAccountPassword(event.target.value)} required />
+            </label>
             <button className="cta" type="submit">Open position</button>
           </form>
           {notice && <p>{notice}</p>}
@@ -175,7 +180,10 @@ export function FuturesPage({
                   <button
                     type="button"
                     onClick={() => {
-                      void apiRequest(`/api/futures/positions/${position.id}/close`, { method: "POST" })
+                      void apiRequest(`/api/futures/positions/${position.id}/close`, {
+                        method: "POST",
+                        body: JSON.stringify({ password: accountPassword }),
+                      })
                         .then(() => load())
                         .catch((requestError: unknown) => {
                           setError(requestError instanceof Error ? requestError.message : "Unable to close");
@@ -210,6 +218,7 @@ export function P2PPage({
   const [price, setPrice] = useState("");
   const [amount, setAmount] = useState("");
   const [paymentMethod, setPaymentMethod] = useState("Bank transfer");
+  const [accountPassword, setAccountPassword] = useState("");
   const { error, notice, setError, setNotice } = useNotice();
   const [refreshKey, setRefreshKey] = useState(0);
   const load = () => setRefreshKey((value) => value + 1);
@@ -241,7 +250,7 @@ export function P2PPage({
     try {
       await apiRequest("/api/p2p/offers", {
         method: "POST",
-        body: JSON.stringify({ symbol, side, price, amount, paymentMethod }),
+        body: JSON.stringify({ symbol, side, price, amount, paymentMethod, password: accountPassword }),
       });
       setNotice("Offer listed and the escrow amount is locked.");
       load();
@@ -290,7 +299,7 @@ export function P2PPage({
                   setError("");
                   void apiRequest(`/api/p2p/offers/${offer.id}/take`, {
                     method: "POST",
-                    body: JSON.stringify({ amount: taken }),
+                    body: JSON.stringify({ amount: taken, password: accountPassword }),
                   }).then(() => load()).catch((requestError: unknown) => {
                     setError(requestError instanceof Error ? requestError.message : "Unable to take the offer");
                   });
@@ -318,6 +327,10 @@ export function P2PPage({
             <label>Price in USDT<input value={price} onChange={(event) => setPrice(event.target.value)} required /></label>
             <label>Amount<input value={amount} onChange={(event) => setAmount(event.target.value)} required /></label>
             <label>Payment method<input value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value)} required /></label>
+            <label>
+              Re-enter password
+              <input type="password" autoComplete="current-password" value={accountPassword} onChange={(event) => setAccountPassword(event.target.value)} required />
+            </label>
             <button className="cta" type="submit">Post offer</button>
           </form>
           {notice && <p>{notice}</p>}
@@ -331,7 +344,18 @@ export function P2PPage({
                   <button type="button" onClick={() => act(`/api/p2p/trades/${trade.id}/paid`)}>Payment sent</button>
                 )}
                 {["ESCROW", "PAID", "DISPUTED"].includes(trade.status) && trade.sellerId === userId && (
-                  <button type="button" onClick={() => act(`/api/p2p/trades/${trade.id}/release`)}>Release</button>
+                  <button type="button" onClick={() => {
+                    setError("");
+                    void apiRequest(`/api/p2p/trades/${trade.id}/release`, {
+                      method: "POST",
+                      body: JSON.stringify({ password: accountPassword }),
+                    }).then(() => {
+                      setNotice("Trade updated.");
+                      load();
+                    }).catch((requestError: unknown) => {
+                      setError(requestError instanceof Error ? requestError.message : "Unable to update the trade");
+                    });
+                  }}>Release</button>
                 )}
                 {["ESCROW", "DISPUTED"].includes(trade.status) && (
                   <button type="button" onClick={() => act(`/api/p2p/trades/${trade.id}/cancel`)}>Cancel</button>
@@ -358,6 +382,7 @@ export function EarnPage({
   const [products, setProducts] = useState<EarnProduct[]>([]);
   const [subscriptions, setSubscriptions] = useState<EarnSubscription[]>([]);
   const [amounts, setAmounts] = useState<Record<number, string>>({});
+  const [accountPassword, setAccountPassword] = useState("");
   const { error, setError } = useNotice();
   const [refreshKey, setRefreshKey] = useState(0);
   const load = () => setRefreshKey((value) => value + 1);
@@ -407,7 +432,7 @@ export function EarnPage({
                   event.preventDefault();
                   void apiRequest("/api/earn/subscriptions", {
                     method: "POST",
-                    body: JSON.stringify({ productId: product.id, amount: amounts[product.id] ?? "" }),
+                    body: JSON.stringify({ productId: product.id, amount: amounts[product.id] ?? "", password: accountPassword }),
                   }).then(() => load()).catch((requestError: unknown) => {
                     setError(requestError instanceof Error ? requestError.message : "Unable to subscribe");
                   });
@@ -420,6 +445,10 @@ export function EarnPage({
                     onChange={(event) => setAmounts((current) => ({ ...current, [product.id]: event.target.value }))}
                     required
                   />
+                </label>
+                <label>
+                  Re-enter password
+                  <input type="password" autoComplete="current-password" value={accountPassword} onChange={(event) => setAccountPassword(event.target.value)} required />
                 </label>
                 <button className="outline-button full-button" type="submit">Subscribe</button>
               </form>
@@ -444,7 +473,10 @@ export function EarnPage({
                   <button
                     type="button"
                     onClick={() => {
-                      void apiRequest(`/api/earn/subscriptions/${subscription.id}/redeem`, { method: "POST" })
+                      void apiRequest(`/api/earn/subscriptions/${subscription.id}/redeem`, {
+                        method: "POST",
+                        body: JSON.stringify({ password: accountPassword }),
+                      })
                         .then(() => load())
                         .catch((requestError: unknown) => {
                           setError(requestError instanceof Error ? requestError.message : "Unable to redeem");

@@ -462,6 +462,8 @@ export function WalletPage({
   const [amount, setAmount] = useState("");
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
+  const [confirmNewPassword, setConfirmNewPassword] = useState("");
+  const [accountPassword, setAccountPassword] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const holdings = balances.filter((balance) => Number(balance.totalAmount) > 0);
@@ -469,12 +471,21 @@ export function WalletPage({
   const transfer = async (direction: "deposit" | "withdraw") => {
     setError("");
     setMessage("");
+    if (direction === "withdraw" && accountPassword.length < 8) {
+      setError("Re-enter your password to remove funds.");
+      return;
+    }
     try {
       await apiRequest(`/api/balances/${direction}`, {
         method: "POST",
-        body: JSON.stringify({ symbol, amount }),
+        body: JSON.stringify(
+          direction === "withdraw"
+            ? { symbol, amount, password: accountPassword }
+            : { symbol, amount },
+        ),
       });
       setAmount("");
+      if (direction === "withdraw") setAccountPassword("");
       setMessage(direction === "deposit" ? "Paper funds added." : "Paper funds removed.");
       onChanged();
     } catch (requestError) {
@@ -486,13 +497,18 @@ export function WalletPage({
     event.preventDefault();
     setError("");
     setMessage("");
+    if (confirmNewPassword !== newPassword) {
+      setError("Re-enter the same new password.");
+      return;
+    }
     try {
       await apiRequest("/api/auth/password", {
         method: "POST",
-        body: JSON.stringify({ currentPassword, newPassword }),
+        body: JSON.stringify({ currentPassword, newPassword, confirmPassword: confirmNewPassword }),
       });
       setCurrentPassword("");
       setNewPassword("");
+      setConfirmNewPassword("");
       setMessage("Password updated.");
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "Unable to change password");
@@ -584,6 +600,10 @@ export function WalletPage({
               Amount
               <input value={amount} onChange={(event) => setAmount(event.target.value)} inputMode="decimal" required />
             </label>
+            <label>
+              Re-enter password to remove funds
+              <input type="password" autoComplete="current-password" value={accountPassword} onChange={(event) => setAccountPassword(event.target.value)} />
+            </label>
             <div className="landing-actions">
               <button className="cta" type="submit">Add paper funds</button>
               <button className="outline-button" type="button" onClick={() => void transfer("withdraw")}>
@@ -606,6 +626,10 @@ export function WalletPage({
               New password
               <input type="password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} minLength={8} required />
             </label>
+            <label>
+              Re-enter new password
+              <input type="password" value={confirmNewPassword} onChange={(event) => setConfirmNewPassword(event.target.value)} minLength={8} required />
+            </label>
             <button className="outline-button" type="submit">Update password</button>
           </form>
           {message && <p>{message}</p>}
@@ -625,9 +649,8 @@ export function AuthPage({
   const [resetting, setResetting] = useState(false);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [resetCode, setResetCode] = useState("");
-  const [verificationCode, setVerificationCode] = useState("");
-  const [pendingUser, setPendingUser] = useState<CurrentUser | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(false);
@@ -657,26 +680,22 @@ export function AuthPage({
         setNotice("If that email is registered, a reset code has been sent.");
         return;
       }
+      if (registering && confirmPassword !== password) {
+        setError("Re-enter the same password.");
+        return;
+      }
       const result = await apiRequest<{
         user: CurrentUser;
         token?: string;
-        verificationCode?: string;
       }>(`/api/auth/${registering ? "register" : "login"}`, {
         method: "POST",
-        body: JSON.stringify({ username, password }),
+        body: JSON.stringify(
+          registering ? { username, password, confirmPassword } : { username, password },
+        ),
       });
       saveSessionToken(result.token);
       setPassword("");
-      if (result.verificationCode || result.user.emailVerified === false) {
-        setPendingUser(result.user);
-        setVerificationCode(result.verificationCode ?? "");
-        setNotice(
-          result.verificationCode
-            ? "Email delivery is not configured, so the verification code is shown here."
-            : "Enter the verification code sent to your email.",
-        );
-        return;
-      }
+      setConfirmPassword("");
       onAuthenticated(result.user);
     } catch (requestError) {
       setError(
@@ -684,23 +703,6 @@ export function AuthPage({
           ? requestError.message
           : "Unable to authenticate",
       );
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const verify = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    setError("");
-    setLoading(true);
-    try {
-      const result = await apiRequest<{ user: CurrentUser }>("/api/auth/verify", {
-        method: "POST",
-        body: JSON.stringify({ code: verificationCode }),
-      });
-      onAuthenticated(result.user);
-    } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : "Unable to verify the account");
     } finally {
       setLoading(false);
     }
@@ -715,31 +717,16 @@ export function AuthPage({
       </div>
       <section className="auth-card">
         <div className="auth-card-head">
-          <p className="eyebrow">{pendingUser ? "VERIFY EMAIL" : resetting ? "RESET PASSWORD" : registering ? "CREATE ACCOUNT" : "WELCOME BACK"}</p>
+          <p className="eyebrow">{resetting ? "RESET PASSWORD" : registering ? "CREATE ACCOUNT" : "WELCOME BACK"}</p>
           <h1>
-            {pendingUser
-              ? "Confirm this account."
-              : resetting
-                ? "Reset your password."
-                : registering
-                  ? "Create your account."
-                  : "Sign in to your terminal."}
+            {resetting
+              ? "Reset your password."
+              : registering
+                ? "Create your account."
+                : "Sign in to your terminal."}
           </h1>
           <p>Account credentials are verified by the exchange backend.</p>
         </div>
-        {pendingUser ? (
-          <form onSubmit={verify}>
-            <label>
-              Verification code
-              <input value={verificationCode} onChange={(event) => setVerificationCode(event.target.value)} required />
-            </label>
-            {notice && <p>{notice}</p>}
-            {error && <p className="field-error" role="alert">{error}</p>}
-            <button className="cta" type="submit" disabled={loading}>
-              {loading ? "Please wait…" : "Verify email"}
-            </button>
-          </form>
-        ) : (
         <form onSubmit={submit}>
           <label>
             Email or username
@@ -766,6 +753,20 @@ export function AuthPage({
             />
           </label>
           )}
+          {registering && (
+          <label>
+            Re-enter password
+            <input
+              type="password"
+              autoComplete="new-password"
+              value={confirmPassword}
+              onChange={(event) => setConfirmPassword(event.target.value)}
+              minLength={8}
+              maxLength={128}
+              required
+            />
+          </label>
+          )}
           {resetting && (
             <>
               <label>
@@ -785,7 +786,6 @@ export function AuthPage({
             <ChevronRight size={14} />
           </button>
         </form>
-        )}
         <p className="auth-foot">
           {registering ? "Already registered?" : "New to VAULTLINE?"}{" "}
           <button

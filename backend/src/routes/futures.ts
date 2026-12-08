@@ -2,6 +2,7 @@ import { Router, type Request, type Response } from 'express';
 import Big from 'big.js';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
+import { confirmAccountPassword } from '../auth/confirm-password.js';
 import { dbPool } from '../config/db.js';
 import { getAuthenticatedUserId, requireAuth } from '../middleware/auth.js';
 
@@ -138,9 +139,10 @@ router.post('/positions', async (req: Request, res: Response): Promise<void> => 
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid futures order' });
     return;
   }
+  const userId = getAuthenticatedUserId(res);
+  if (!(await confirmAccountPassword(res, userId, req.body?.password))) return;
   const client = await dbPool.connect();
   try {
-    const userId = getAuthenticatedUserId(res);
     await client.query('BEGIN');
     const market = await client.query(
       `SELECT id, quote_asset_id
@@ -210,9 +212,10 @@ router.post('/positions/:id/close', async (req: Request, res: Response): Promise
     res.status(400).json({ error: 'Position id is required' });
     return;
   }
+  const userId = getAuthenticatedUserId(res);
+  if (!(await confirmAccountPassword(res, userId, req.body?.password))) return;
   const client = await dbPool.connect();
   try {
-    const userId = getAuthenticatedUserId(res);
     await client.query('BEGIN');
     const result = await client.query(
       `SELECT id, market_id, side, leverage, quantity, entry_price, margin, status

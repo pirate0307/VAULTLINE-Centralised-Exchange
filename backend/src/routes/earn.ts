@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from 'express';
 import Big from 'big.js';
 import { z } from 'zod';
+import { confirmAccountPassword } from '../auth/confirm-password.js';
 import { dbPool } from '../config/db.js';
 import { getAuthenticatedUserId, requireAuth } from '../middleware/auth.js';
 
@@ -67,9 +68,10 @@ router.post('/subscriptions', requireAuth, async (req: Request, res: Response): 
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid subscription' });
     return;
   }
+  const userId = getAuthenticatedUserId(res);
+  if (!(await confirmAccountPassword(res, userId, req.body?.password))) return;
   const client = await dbPool.connect();
   try {
-    const userId = getAuthenticatedUserId(res);
     await client.query('BEGIN');
     const product = await client.query(
       'SELECT id, asset_id, min_amount FROM earn_products WHERE id = $1',
@@ -122,9 +124,10 @@ router.post('/subscriptions/:id/redeem', requireAuth, async (req: Request, res: 
     res.status(400).json({ error: 'Subscription id is required' });
     return;
   }
+  const userId = getAuthenticatedUserId(res);
+  if (!(await confirmAccountPassword(res, userId, req.body?.password))) return;
   const client = await dbPool.connect();
   try {
-    const userId = getAuthenticatedUserId(res);
     await client.query('BEGIN');
     const result = await client.query(
       `SELECT sub.id, sub.principal, sub.accrued, sub.status, sub.started_at,

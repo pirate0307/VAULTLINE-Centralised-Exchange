@@ -1,3 +1,4 @@
+import bcrypt from 'bcryptjs';
 import cookieParser from 'cookie-parser';
 import express from 'express';
 import jwt from 'jsonwebtoken';
@@ -19,6 +20,8 @@ vi.mock('../config/db.js', () => ({
 import orderRoutes from './order.js';
 
 const jwtSecret = 'test-only-secret-with-at-least-32-chars';
+const accountPassword = 'test-password';
+const passwordHash = bcrypt.hashSync(accountPassword, 4);
 process.env.JWT_SECRET = jwtSecret;
 
 const app = express();
@@ -81,6 +84,12 @@ describe('authenticated spot order route', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     process.env.JWT_SECRET = jwtSecret;
+    mocks.query.mockImplementation(async (sql: string) => {
+      if (sql.includes('password_hash')) {
+        return { rows: [{ password_hash: passwordHash }], rowCount: 1 };
+      }
+      throw new Error(`Unexpected pool SQL in order route test: ${sql}`);
+    });
   });
 
   it('rejects unauthenticated order requests', async () => {
@@ -115,6 +124,7 @@ describe('authenticated spot order route', () => {
         qty: side === 'BUY' ? '2' : '0.1',
         side,
         type: 'LIMIT',
+        password: accountPassword,
       });
 
     expect(response.status).toBe(201);
@@ -146,6 +156,7 @@ describe('authenticated spot order route', () => {
         qty: '2',
         side: 'BUY',
         type: 'LIMIT',
+        password: accountPassword,
       });
 
     expect(response.status).toBe(400);
@@ -163,6 +174,7 @@ describe('authenticated spot order route', () => {
       quoteAmount: '25.50',
       side: 'BUY',
       type: 'MARKET',
+      password: accountPassword,
     });
 
     expect(response.status).toBe(201);
@@ -190,6 +202,7 @@ describe('authenticated spot order route', () => {
       qty: '0.125',
       side: 'SELL',
       type: 'MARKET',
+      password: accountPassword,
     });
 
     expect(response.status).toBe(201);

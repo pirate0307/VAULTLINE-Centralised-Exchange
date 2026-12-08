@@ -373,7 +373,7 @@ export function TerminalShell() {
   const [openOrders, setOpenOrders] = useState<ApiOrder[]>([]);
   const [orderHistory, setOrderHistory] = useState<ApiOrder[]>([]);
   const [user, setUser] = useState<CurrentUser | null>(null);
-  const [verificationCode, setVerificationCode] = useState("");
+  const [accountPassword, setAccountPassword] = useState("");
   const [historyTab, setHistoryTab] = useState<HistoryTab>("Open orders");
   const [connection, setConnection] = useState("connecting");
   const [refreshVersion, setRefreshVersion] = useState(0);
@@ -747,9 +747,10 @@ export function TerminalShell() {
         symbol: string;
       }>("/api/orders", {
         method: "POST",
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ ...payload, password: accountPassword }),
       });
       setNotice(`${result.message} · Order ${result.orderId}`);
+      setAccountPassword("");
       refreshAccount();
     } catch (error) {
       const message =
@@ -1087,54 +1088,6 @@ export function TerminalShell() {
           )}
         </div>
       </header>
-
-      {user && user.emailVerified === false && activePage !== "Auth" && (
-        <div className="demo-banner">
-          <span className="status-dot" />
-          Verify your email before placing orders.
-          <input
-            aria-label="Verification code"
-            value={verificationCode}
-            onChange={(event) => setVerificationCode(event.target.value)}
-            placeholder="Code"
-          />
-          <button
-            type="button"
-            className="row-action"
-            onClick={() => {
-              void apiRequest<{ user: CurrentUser }>("/api/auth/verify", {
-                method: "POST",
-                body: JSON.stringify({ code: verificationCode }),
-              }).then((result) => {
-                setUser(result.user);
-                setVerificationCode("");
-                setNotice("Email verified.");
-              }).catch((error: unknown) => {
-                setNotice(error instanceof Error ? error.message : "Unable to verify the account");
-              });
-            }}
-          >
-            Verify
-          </button>
-          <button
-            type="button"
-            className="row-action"
-            onClick={() => {
-              void apiRequest<{ verificationCode?: string }>("/api/auth/verify/request", { method: "POST" })
-                .then((result) => {
-                  setNotice(result.verificationCode
-                    ? `Verification code: ${result.verificationCode}`
-                    : "Verification code sent to your email.");
-                })
-                .catch((error: unknown) => {
-                  setNotice(error instanceof Error ? error.message : "Unable to send a verification code");
-                });
-            }}
-          >
-            Send code
-          </button>
-        </div>
-      )}
 
       {activePage !== "Home" && (
         <section className="ticker-strip" aria-label="Active database markets">
@@ -1481,6 +1434,18 @@ export function TerminalShell() {
                         : `— ${chartQuoteAsset}`}
                   </strong>
                 </div>
+                {user && (
+                  <label>
+                    Re-enter password
+                    <input
+                      type="password"
+                      autoComplete="current-password"
+                      value={accountPassword}
+                      onChange={(event) => setAccountPassword(event.target.value)}
+                      disabled={!isTradableMarket}
+                    />
+                  </label>
+                )}
                 <button
                   className={`cta ${side === "SELL" ? "sell-cta" : ""}`}
                   type="submit"

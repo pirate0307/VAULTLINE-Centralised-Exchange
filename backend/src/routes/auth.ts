@@ -81,6 +81,12 @@ async function syncAdminFlag(user: AccountRow): Promise<AccountRow> {
   return { ...user, is_admin: true };
 }
 
+async function withoutEmailGate(user: AccountRow): Promise<AccountRow> {
+  if (user.email_verified) return user;
+  await dbPool.query('UPDATE users SET email_verified = TRUE WHERE id = $1', [user.id]);
+  return { ...user, email_verified: true };
+}
+
 async function issueCode(
   userId: number,
   purpose: 'verify-email' | 'reset-password',
@@ -106,19 +112,22 @@ router.post('/register', async (req: Request, res: Response): Promise<void> => {
     return;
   }
 
+  if (req.body?.confirmPassword !== credentials.password) {
+    res.status(400).json({ error: 'Re-enter the same password' });
+    return;
+  }
+
   const passwordHash = await bcrypt.hash(credentials.password, 12);
-  const emailAccount = isEmail(credentials.username);
   const client = await dbPool.connect();
   try {
     await client.query('BEGIN');
     const userResult = await client.query(
       `INSERT INTO users (username, password_hash, email_verified, is_admin)
-       VALUES ($1, $2, $3, $4)
+       VALUES ($1, $2, TRUE, $3)
        RETURNING id, username, email_verified, is_admin`,
       [
         credentials.username,
         passwordHash,
-        !emailAccount,
         adminUsernames().includes(credentials.username),
       ],
     );
@@ -143,23 +152,11 @@ router.post('/register', async (req: Request, res: Response): Promise<void> => {
     );
     await client.query('COMMIT');
 
-    let verificationCode: string | undefined;
-    if (emailAccount) {
-      verificationCode = await issueCode(user.id, 'verify-email');
-      const delivered = await sendMail(
-        user.username,
-        'Verify your VAULTLINE account',
-        `Your VAULTLINE verification code is ${verificationCode}. It expires in 30 minutes.`,
-      );
-      if (delivered) verificationCode = undefined;
-    }
-
     const token = setAuthCookie(res, String(user.id));
     res.status(201).json({
       success: true,
       token,
       user: publicUser(user),
-      ...(verificationCode ? { verificationCode } : {}),
     });
   } catch (error) {
     await client.query('ROLLBACK');
@@ -197,7 +194,7 @@ router.post('/login', async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
-    const account = await syncAdminFlag(user);
+    const account = await withoutEmailGate(await syncAdminFlag(user));
     const token = setAuthCookie(res, String(account.id));
     res.status(200).json({
       success: true,
@@ -223,7 +220,7 @@ router.get('/me', requireAuth, async (_req: Request, res: Response): Promise<voi
       res.status(401).json({ error: 'Account no longer exists' });
       return;
     }
-    const account = await syncAdminFlag(user);
+    const account = await withoutEmailGate(await syncAdminFlag(user));
     res.status(200).json({ user: publicUser(account) });
   } catch (error) {
     console.error('Failed to load authenticated user:', error);
@@ -243,68 +240,33 @@ router.post('/verify/request', requireAuth, async (_req: Request, res: Response)
       res.status(401).json({ error: 'Account no longer exists' });
       return;
     }
-    if (user.email_verified || !isEmail(user.username)) {
-      res.status(200).json({ success: true, emailVerified: true });
-      return;
-    }
-    const verificationCode = await issueCode(user.id, 'verify-email');
-    const delivered = await sendMail(
-      user.username,
-      'Verify your VAULTLINE account',
-      `Your VAULTLINE verification code is ${verificationCode}. It expires in 30 minutes.`,
-    );
-    res.status(200).json({
-      success: true,
-      delivery: delivered ? 'email' : 'shown',
-      ...(delivered ? {} : { verificationCode }),
-    });
+    await dbPool.query('UPDATE users SET email_verified = TRUE WHERE id = $1', [user.id]);
+    res.status(200).json({ success: true, emailVerified: true });
   } catch (error) {
     console.error('Verification request failed:', error);
     res.status(500).json({ error: 'Unable to create a verification code' });
   }
 });
 
-router.post('/verify', requireAuth, async (req: Request, res: Response): Promise<void> => {
-  const parsed = z.object({ code: z.string().trim().min(6).max(64) }).safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: 'Enter the verification code' });
-    return;
-  }
-  const client = await dbPool.connect();
+router.post('/verify', requireAuth, async (_req: Request, res: Response): Promise<void> => {
   try {
     const userId = getAuthenticatedUserId(res);
-    await client.query('BEGIN');
-    const tokenResult = await client.query(
-      `UPDATE auth_tokens
-       SET used_at = NOW()
-       WHERE user_id = $1
-         AND purpose = 'verify-email'
-         AND token_hash = $2
-         AND used_at IS NULL
-         AND expires_at > NOW()
-       RETURNING id`,
-      [userId, hashToken(parsed.data.code)],
-    );
-    if (!tokenResult.rows[0]) {
-      await client.query('ROLLBACK');
-      res.status(400).json({ error: 'Verification code is invalid or expired' });
-      return;
-    }
-    const userResult = await client.query(
+    const userResult = await dbPool.query(
       `UPDATE users
        SET email_verified = TRUE
        WHERE id = $1
        RETURNING id, username, email_verified, is_admin`,
       [userId],
     );
-    await client.query('COMMIT');
-    res.status(200).json({ success: true, user: publicUser(userResult.rows[0] as AccountRow) });
+    const user = userResult.rows[0] as AccountRow | undefined;
+    if (!user) {
+      res.status(401).json({ error: 'Account no longer exists' });
+      return;
+    }
+    res.status(200).json({ success: true, user: publicUser(user) });
   } catch (error) {
-    await client.query('ROLLBACK');
     console.error('Email verification failed:', error);
     res.status(500).json({ error: 'Unable to verify the account' });
-  } finally {
-    client.release();
   }
 });
 
@@ -312,9 +274,14 @@ router.post('/password', requireAuth, async (req: Request, res: Response): Promi
   const parsed = z.object({
     currentPassword: z.string().min(8).max(128),
     newPassword: z.string().min(8).max(128),
+    confirmPassword: z.string().min(8).max(128),
   }).safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Enter your current password and a new password of at least 8 characters' });
+    return;
+  }
+  if (parsed.data.confirmPassword !== parsed.data.newPassword) {
+    res.status(400).json({ error: 'Re-enter the same new password' });
     return;
   }
   try {

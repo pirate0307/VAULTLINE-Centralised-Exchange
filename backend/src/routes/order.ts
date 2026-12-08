@@ -2,6 +2,7 @@ import { Router, type Request, type Response } from 'express';
 import Big from 'big.js';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
+import { confirmAccountPassword } from '../auth/confirm-password.js';
 import { dbPool } from '../config/db.js';
 import {
   getAuthenticatedUserId,
@@ -93,14 +94,7 @@ router.post('/', async (req: Request, res: Response): Promise<void> => {
   }
 
   const userId = getAuthenticatedUserId(res);
-  const verified = await dbPool.query(
-    'SELECT email_verified FROM users WHERE id = $1',
-    [userId],
-  );
-  if (!verified.rows[0]?.email_verified) {
-    res.status(403).json({ error: 'Verify your email before placing orders' });
-    return;
-  }
+  if (!(await confirmAccountPassword(res, userId, req.body?.password))) return;
   const { marketId, side, type } = parsed.data;
   let price = '0';
   let qty = '0';

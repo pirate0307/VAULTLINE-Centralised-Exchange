@@ -265,8 +265,7 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAU
 ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT FALSE;
 UPDATE users
 SET email_verified = TRUE
-WHERE position('@' IN username) = 0
-  AND email_verified = FALSE;
+WHERE email_verified = FALSE;
 
 CREATE TABLE IF NOT EXISTS auth_tokens (
     id BIGSERIAL PRIMARY KEY,

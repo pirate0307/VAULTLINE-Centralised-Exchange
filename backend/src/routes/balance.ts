@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from 'express';
 import Big from 'big.js';
 import { z } from 'zod';
+import { confirmAccountPassword } from '../auth/confirm-password.js';
 import { dbPool } from '../config/db.js';
 import {
   getAuthenticatedUserId,
@@ -52,9 +53,15 @@ async function transfer(
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid transfer' });
     return;
   }
+  const userId = getAuthenticatedUserId(res);
+  if (
+    direction === 'WITHDRAW' &&
+    !(await confirmAccountPassword(res, userId, req.body?.password))
+  ) {
+    return;
+  }
   const client = await dbPool.connect();
   try {
-    const userId = getAuthenticatedUserId(res);
     await client.query('BEGIN');
     const assetResult = await client.query(
       'SELECT id FROM stocks WHERE symbol = $1',
