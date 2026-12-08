@@ -1,6 +1,6 @@
 import { Router, type Request, type Response } from 'express';
 import { dbPool } from '../config/db.js';
-import { redisClient } from '../config/redis.js';
+import { loadRestingBook } from '../market/resting-book.js';
 
 const router = Router();
 
@@ -56,13 +56,7 @@ router.get('/orderbook/:marketId', async (req: Request, res: Response) => {
       return;
     }
 
-    const snapshot = await redisClient.get(`orderbook:${marketId}`);
-    const book = snapshot
-      ? (JSON.parse(snapshot) as {
-          bids: Array<{ price: string; totalQty: string }>;
-          asks: Array<{ price: string; totalQty: string }>;
-        })
-      : { bids: [], asks: [] };
+    const book = await loadRestingBook(marketId);
 
     res.status(200).json({
       marketId,

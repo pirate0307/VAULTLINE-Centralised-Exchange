@@ -197,6 +197,11 @@ function compactAmount(value: string | null | undefined): string {
     : value;
 }
 
+function orderAssets(order: ApiOrder): { base: string; quote: string } {
+  const [base = "", quote = ""] = (order.market_symbol ?? "").split("/");
+  return { base, quote };
+}
+
 function formatPricePrecision(value: string, precision: number): string {
   const [whole, fraction = ""] = value.split(".");
   if (precision === 0) return whole;
@@ -519,6 +524,7 @@ export function TerminalShell() {
   const [historyTab, setHistoryTab] = useState<HistoryTab>("Open orders");
   const [connection, setConnection] = useState("connecting");
   const [refreshVersion, setRefreshVersion] = useState(0);
+  const [liveVersion, setLiveVersion] = useState(0);
   const navigateToPage = (page: AuthReturnPage) => {
     if (page === "Trade" && !user) {
       setPostAuthPage("Trade");
@@ -582,9 +588,11 @@ export function TerminalShell() {
   const availableBalance =
     side === "BUY" ? quoteBalance?.available : baseBalance?.available;
   const marketTrades = isTradableMarket ? trades : [];
-  const openOrdersForMarket = openOrders.filter(
-    (order) => String(order.market_id) === selectedMarketId,
-  );
+  const openOrdersForMarket = [...openOrders].sort((left, right) => {
+    const leftHere = String(left.market_id) === selectedMarketId ? 0 : 1;
+    const rightHere = String(right.market_id) === selectedMarketId ? 0 : 1;
+    return leftHere - rightHere;
+  });
 
   useEffect(() => {
     let active = true;
@@ -776,7 +784,7 @@ export function TerminalShell() {
     return () => {
       active = false;
     };
-  }, [selectedMarketId, refreshVersion]);
+  }, [selectedMarketId, refreshVersion, liveVersion]);
 
   useEffect(() => {
     if (!user) {
@@ -810,7 +818,15 @@ export function TerminalShell() {
     return () => {
       active = false;
     };
-  }, [user, refreshVersion]);
+  }, [user, refreshVersion, liveVersion]);
+
+  useEffect(() => {
+    if (!user) return;
+    const timer = setInterval(() => {
+      setLiveVersion((version) => version + 1);
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [user]);
 
   useEffect(() => {
     if (!selectedMarket || dirtyFields.price) return;
@@ -866,7 +882,7 @@ export function TerminalShell() {
                 event.data &&
                 eventMarketId === selectedMarketId
               ) {
-                setOrderBook(event.data);
+                setLiveVersion((version) => version + 1);
               }
               if (
                 (event.type === "TRADE_EXECUTED" ||
@@ -874,7 +890,7 @@ export function TerminalShell() {
                   event.type === "MARKET_ORDER_COMPLETED") &&
                 eventMarketId === selectedMarketId
               ) {
-                setRefreshVersion((version) => version + 1);
+                setLiveVersion((version) => version + 1);
               }
             } catch (error) {
               console.error("Invalid exchange WebSocket message:", error);
@@ -1092,31 +1108,37 @@ export function TerminalShell() {
         <div className="empty-state">
           <div className="empty-icon"><Menu size={18} /></div>
           <strong>No open orders</strong>
-          <p>Open orders for this market will appear here.</p>
+          <p>Open orders from this account will appear here.</p>
         </div>
       ) : (
         <div className="open-order-list">
-          {openOrdersForMarket.map((order) => (
+          {openOrdersForMarket.map((order) => {
+            const assets = orderAssets(order);
+            return (
             <div className="open-order" key={order.id}>
               <span className={order.side === "BUY" ? "positive" : "negative"}>
                 {order.side}
               </span>
               <span>
+                {order.market_symbol ? `${order.market_symbol} · ` : ""}
                 {order.type === "MARKET"
-                  ? `${compactAmount(order.filled_qty)} ${selectedMarket?.baseAsset} · Market`
-                  : `${compactAmount(order.filled_qty)} / ${compactAmount(order.qty)} ${selectedMarket?.baseAsset} @ ${compactAmount(order.price)} ${selectedMarket?.quoteAsset}`}
+                  ? `${compactAmount(order.filled_qty)} ${assets.base} · Market`
+                  : `${compactAmount(order.filled_qty)} / ${compactAmount(order.qty)} ${assets.base} @ ${compactAmount(order.price)} ${assets.quote}`}
               </span>
               <button onClick={() => void cancelOrder(order.id)}>Cancel</button>
             </div>
-          ))}
+            );
+          })}
         </div>
       );
     }
 
     if (historyTab === "Order history") {
-      const marketOrders = orderHistory.filter(
-        (order) => String(order.market_id) === selectedMarketId,
-      );
+      const marketOrders = [...orderHistory].sort((left, right) => {
+        const leftHere = String(left.market_id) === selectedMarketId ? 0 : 1;
+        const rightHere = String(right.market_id) === selectedMarketId ? 0 : 1;
+        return leftHere - rightHere;
+      });
       return marketOrders.length === 0 ? (
         <div className="empty-state">
           <strong>No order history</strong>
@@ -1124,19 +1146,23 @@ export function TerminalShell() {
         </div>
       ) : (
         <div className="open-order-list">
-          {marketOrders.map((order) => (
+          {marketOrders.map((order) => {
+            const assets = orderAssets(order);
+            return (
             <div className="open-order" key={order.id}>
               <span className={order.side === "BUY" ? "positive" : "negative"}>
                 {order.side}
               </span>
               <span>
+                {order.market_symbol ? `${order.market_symbol} · ` : ""}
                 {order.type === "MARKET"
-                  ? `${compactAmount(order.filled_qty)} ${selectedMarket?.baseAsset} · Market${order.side === "BUY" && order.quote_amount ? ` · Budget ${compactAmount(order.quote_amount)} ${selectedMarket?.quoteAsset}` : ""}`
-                  : `${compactAmount(order.filled_qty)} / ${compactAmount(order.qty)} ${selectedMarket?.baseAsset} @ ${compactAmount(order.price)} ${selectedMarket?.quoteAsset}`}
+                  ? `${compactAmount(order.filled_qty)} ${assets.base} · Market${order.side === "BUY" && order.quote_amount ? ` · Budget ${compactAmount(order.quote_amount)} ${assets.quote}` : ""}`
+                  : `${compactAmount(order.filled_qty)} / ${compactAmount(order.qty)} ${assets.base} @ ${compactAmount(order.price)} ${assets.quote}`}
               </span>
               <strong>{order.status}</strong>
             </div>
-          ))}
+            );
+          })}
         </div>
       );
     }
@@ -1817,7 +1843,7 @@ export function TerminalShell() {
                   ? tradingUnavailableMessage
                   : orderType === "MARKET"
                   ? "Executes against the best available VAULTLINE prices. Any unfilled remainder is canceled."
-                  : "Limit orders execute against the VAULTLINE book; chart prices are external reference only."}
+                  : "Limit orders rest on the VAULTLINE book and fill when the live Binance price reaches your price."}
               </p>
             </section>
             <section className="panel history-panel">

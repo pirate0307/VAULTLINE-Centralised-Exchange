@@ -9,6 +9,7 @@ const __dirname = path.dirname(__filename);
 const workers = [
   { name: 'ENGINE', script: path.join(__dirname, 'worker.js') },
   { name: 'DB_WORKER', script: path.join(__dirname, 'db-worker.js') },
+  { name: 'PAPER', script: path.join(__dirname, 'paper-execution.js') },
 ];
 
 const children: ChildProcess[] = [];

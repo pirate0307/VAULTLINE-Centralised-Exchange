@@ -31,6 +31,12 @@ type CancelPayload = {
   side?: 'BUY' | 'SELL';
 };
 
+type PaperDropPayload = {
+  orderId: string;
+  marketId: string;
+  side?: 'BUY' | 'SELL';
+};
+
 class PermanentOrderMessageError extends Error {}
 
 let shuttingDown = false;
@@ -582,6 +588,29 @@ async function processOrderEvent(
   await storeAndPublishOrderBook(plan.marketId, plan.marketSymbol);
 }
 
+async function processPaperDrop(
+  eventId: string,
+  payload: PaperDropPayload,
+): Promise<void> {
+  if (!payload.orderId || !payload.marketId) {
+    throw new PermanentOrderMessageError('Invalid paper drop payload');
+  }
+
+  const side =
+    payload.side === 'BUY' || payload.side === 'SELL' ? payload.side : undefined;
+  engine.cancelOrder(String(payload.orderId), side, String(payload.marketId));
+  await markOrderEventProcessed(eventId);
+
+  const marketResult = await dbPool.query(
+    `SELECT symbol FROM markets WHERE id = $1`,
+    [payload.marketId],
+  );
+  const symbol = marketResult.rows[0]?.symbol;
+  if (symbol) {
+    await storeAndPublishOrderBook(String(payload.marketId), String(symbol));
+  }
+}
+
 async function processCancelEvent(
   eventId: string,
   payload: CancelPayload,
@@ -664,6 +693,7 @@ async function processOrderMessage(message: StreamMessage): Promise<void> {
 
   const rawOrder = getField(fields, 'orderData');
   const rawCancel = getField(fields, 'cancelData');
+  const rawDrop = getField(fields, 'paperDrop');
 
   if (rawOrder) {
     let payload: OrderPayload;
@@ -681,6 +711,14 @@ async function processOrderMessage(message: StreamMessage): Promise<void> {
       throw new PermanentOrderMessageError('Cancellation event payload is not valid JSON');
     }
     await processCancelEvent(eventId, payload);
+  } else if (rawDrop) {
+    let payload: PaperDropPayload;
+    try {
+      payload = JSON.parse(rawDrop) as PaperDropPayload;
+    } catch {
+      throw new PermanentOrderMessageError('Paper drop payload is not valid JSON');
+    }
+    await processPaperDrop(eventId, payload);
   } else {
     throw new PermanentOrderMessageError(
       `Order stream message ${messageId} has no recognized payload`,
