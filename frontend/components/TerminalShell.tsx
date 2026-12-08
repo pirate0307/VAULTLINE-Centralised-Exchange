@@ -496,6 +496,7 @@ export function TerminalShell() {
         if (!active) return;
         setMarkets(nextMarkets);
         setMarketsStatus("ready");
+        setPageError("");
         const desiredSymbol = chartSymbolRef.current;
         const matchingMarket = nextMarkets.find(
           (market) =>

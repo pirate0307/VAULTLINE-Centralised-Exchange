@@ -5,7 +5,7 @@ const configuredApiBaseUrl = /^https?:\/\//i.test(rawConfiguredApiBaseUrl)
   ? rawConfiguredApiBaseUrl
   : `https://${rawConfiguredApiBaseUrl}`;
 const API_UNAVAILABLE_MESSAGE =
-  "Database is currently unavailable. Please try again later.";
+  "Cannot reach the VAULTLINE API. Please try again in a moment.";
 const localApiPorts = Array.from({ length: 11 }, (_, index) => 3000 + index);
 const localHosts = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
 
@@ -33,7 +33,7 @@ function getApiBaseUrlCandidates(): string[] {
 
 async function checkApiHealth(candidate: string): Promise<string | null> {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 1200);
+  const timeout = setTimeout(() => controller.abort(), 8000);
 
   try {
     const response = await fetch(`${candidate}/health`, {

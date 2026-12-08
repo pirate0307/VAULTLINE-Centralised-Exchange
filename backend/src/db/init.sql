@@ -1,6 +1,6 @@
 CREATE TABLE IF NOT EXISTS users (
     id SERIAL PRIMARY KEY,
-    username VARCHAR(50) UNIQUE NOT NULL,
+    username VARCHAR(254) UNIQUE NOT NULL,
     password_hash VARCHAR(256) NOT NULL,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
@@ -225,3 +225,38 @@ CREATE INDEX IF NOT EXISTS idx_orders_market_open_created
     ON orders(market_id, created_at, id)
     WHERE status IN ('PENDING', 'PARTIALLY_FILLED')
       AND type = 'LIMIT';
+
+-- Older databases may already have users(id) only. CREATE TABLE IF NOT EXISTS
+-- does not add the account columns those rows need.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS username VARCHAR(254);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash VARCHAR(256);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP;
+ALTER TABLE users ALTER COLUMN username TYPE VARCHAR(254);
+ALTER TABLE users ALTER COLUMN password_hash TYPE VARCHAR(256);
+ALTER TABLE users ALTER COLUMN username SET NOT NULL;
+ALTER TABLE users ALTER COLUMN password_hash SET NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS users_username_key ON users (username);
+
+INSERT INTO stocks (title, symbol)
+VALUES
+    ('Bitcoin', 'BTC'),
+    ('Ethereum', 'ETH'),
+    ('Tether', 'USDT'),
+    ('Solana', 'SOL'),
+    ('XRP', 'XRP'),
+    ('BNB', 'BNB')
+ON CONFLICT (symbol) DO NOTHING;
+
+INSERT INTO markets (symbol, base_asset_id, quote_asset_id, price_precision, qty_precision, status)
+SELECT seed.symbol, base.id, quote.id, seed.price_precision, seed.qty_precision, 'ACTIVE'
+FROM (
+    VALUES
+        ('BTC/USDT', 'BTC', 'USDT', 2, 6),
+        ('ETH/USDT', 'ETH', 'USDT', 2, 5),
+        ('SOL/USDT', 'SOL', 'USDT', 2, 3),
+        ('XRP/USDT', 'XRP', 'USDT', 4, 1),
+        ('BNB/USDT', 'BNB', 'USDT', 2, 3)
+) AS seed(symbol, base_symbol, quote_symbol, price_precision, qty_precision)
+JOIN stocks base ON base.symbol = seed.base_symbol
+JOIN stocks quote ON quote.symbol = seed.quote_symbol
+ON CONFLICT (symbol) DO UPDATE SET status = 'ACTIVE';

@@ -955,13 +955,13 @@ export function AuthPage({
         </div>
         <form onSubmit={submit}>
           <label>
-            Username
+            Email or username
             <input
               autoComplete="username"
               value={username}
               onChange={(event) => setUsername(event.target.value)}
               minLength={3}
-              maxLength={50}
+              maxLength={254}
               required
             />
           </label>

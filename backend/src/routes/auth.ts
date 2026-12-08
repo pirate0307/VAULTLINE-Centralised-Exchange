@@ -17,9 +17,13 @@ const credentialsSchema = z.object({
     .string()
     .trim()
     .min(3)
-    .max(50)
-    .regex(/^[A-Za-z0-9._-]+$/)
-    .transform((username) => username.toLowerCase()),
+    .max(254)
+    .transform((username) => username.toLowerCase())
+    .refine(
+      (username) =>
+        /^[a-z0-9._-]+$/.test(username) || z.email().safeParse(username).success,
+      'Use letters, numbers, periods, underscores, hyphens, or a valid email address',
+    ),
   password: z.string().min(8).max(128),
 });
 
@@ -27,7 +31,7 @@ function parseCredentials(req: Request, res: Response) {
   const parsed = credentialsSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({
-      error: 'Invalid credentials payload',
+      error: parsed.error.issues[0]?.message ?? 'Enter a valid username and a password of at least 8 characters',
       issues: parsed.error.issues.map(({ path, message }) => ({
         path: path.join('.'),
         message,
@@ -64,7 +68,17 @@ router.post('/register', async (req: Request, res: Response): Promise<void> => {
 
     await client.query(
       `INSERT INTO balances (user_id, asset_id, total_amount, locked_amount)
-       SELECT $1, id, 0, 0
+       SELECT $1, id,
+         CASE symbol
+           WHEN 'USDT' THEN 100000
+           WHEN 'BTC' THEN 1
+           WHEN 'ETH' THEN 10
+           WHEN 'SOL' THEN 100
+           WHEN 'XRP' THEN 1000
+           WHEN 'BNB' THEN 10
+           ELSE 0
+         END,
+         0
        FROM stocks
        ON CONFLICT (user_id, asset_id) DO NOTHING`,
       [user.id],
