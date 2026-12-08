@@ -9,7 +9,7 @@
 body { margin: 0; background: var(--bg-base); color: var(--text-primary); font-family: "Instrument Sans", sans-serif; font-size: 13px; }
 button, input { font: inherit; }
 button { color: inherit; cursor: pointer; }
-.app-shell { display: grid; grid-template-rows: 58px 28px 42px minmax(0, 1fr) 28px; min-height: 100vh; background: radial-gradient(circle at 80% -20%, #263329 0, transparent 34%), var(--bg-base); }
+.app-shell { display: grid; grid-template-rows: 58px 42px minmax(0, 1fr) 28px; min-height: 100vh; background: radial-gradient(circle at 80% -20%, #263329 0, transparent 34%), var(--bg-base); }
 .topbar, .ticker-strip, .statusbar { display: flex; align-items: center; border-bottom: 1px solid var(--border); padding: 0 22px; }
 .topbar { gap: 42px; }
 .brand-lockup { display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 700; letter-spacing: .11em; }
@@ -101,29 +101,54 @@ input {
 }
 
 .app-shell {
-  grid-template-rows: 68px 36px 54px minmax(0, 1fr) 32px;
+  grid-template-rows: 68px 54px minmax(0, 1fr) 32px;
   background:
     radial-gradient(ellipse at 52% 0, #f1e7d9 0, transparent 38%),
     var(--bg-base);
 }
 
+.app-shell > .topbar { grid-row: 1; }
+.app-shell > .ticker-strip { grid-row: 2; }
+.app-shell > .terminal-grid,
+.app-shell > .page-content,
+.app-shell > .auth-page { grid-row: 3; }
+.app-shell > .statusbar { grid-row: 4; }
+
+.app-shell:has(> .demo-banner) {
+  grid-template-rows: 68px auto 54px minmax(0, 1fr) 32px;
+}
+
+.app-shell:has(> .demo-banner) > .demo-banner { grid-row: 2; }
+.app-shell:has(> .demo-banner) > .ticker-strip { grid-row: 3; }
+.app-shell:has(> .demo-banner) > .terminal-grid,
+.app-shell:has(> .demo-banner) > .page-content,
+.app-shell:has(> .demo-banner) > .auth-page { grid-row: 4; }
+.app-shell:has(> .demo-banner) > .statusbar { grid-row: 5; }
+
 .app-shell:has(> .order-notice) {
-  grid-template-rows: 68px 36px 54px auto minmax(0, 1fr) 32px;
+  grid-template-rows: 68px 54px auto minmax(0, 1fr) 32px;
 }
 
 .app-shell > .order-notice {
-  grid-row: 4;
+  grid-row: 3;
   min-height: 0;
   margin: 8px clamp(12px, 2.4vw, 34px);
 }
 
-.app-shell:has(> .order-notice) > .terminal-grid {
-  grid-row: 5;
+.app-shell:has(> .order-notice) > .terminal-grid,
+.app-shell:has(> .order-notice) > .page-content,
+.app-shell:has(> .order-notice) > .auth-page { grid-row: 4; }
+.app-shell:has(> .order-notice) > .statusbar { grid-row: 5; }
+
+.app-shell:has(> .demo-banner):has(> .order-notice) {
+  grid-template-rows: 68px auto 54px auto minmax(0, 1fr) 32px;
 }
 
-.app-shell:has(> .order-notice) > .statusbar {
-  grid-row: 6;
-}
+.app-shell:has(> .demo-banner):has(> .order-notice) > .order-notice { grid-row: 4; }
+.app-shell:has(> .demo-banner):has(> .order-notice) > .terminal-grid,
+.app-shell:has(> .demo-banner):has(> .order-notice) > .page-content,
+.app-shell:has(> .demo-banner):has(> .order-notice) > .auth-page { grid-row: 5; }
+.app-shell:has(> .demo-banner):has(> .order-notice) > .statusbar { grid-row: 6; }
 
 .topbar {
   gap: clamp(18px, 3vw, 42px);

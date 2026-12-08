@@ -21,7 +21,7 @@ import {
   type ISeriesApi,
   type Time,
 } from "lightweight-charts";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { BRAND } from "../config/brand";
@@ -63,6 +63,49 @@ const navItems: AuthReturnPage[] = [
   "Earn",
   "Wallet",
 ];
+
+const locationPages: PageName[] = [
+  "Home",
+  "Markets",
+  "Trade",
+  "Futures",
+  "P2P",
+  "Earn",
+  "Wallet",
+  "Admin",
+  "Auth",
+];
+
+function encodeMarketSymbol(symbol: string): string {
+  const [base, quote] = symbol.split("/");
+  return quote ? `${base}-${quote}` : encodeURIComponent(symbol);
+}
+
+function decodeMarketSymbol(value: string): string {
+  const decoded = decodeURIComponent(value);
+  const divider = decoded.indexOf("-");
+  if (divider === -1) return decoded;
+  return `${decoded.slice(0, divider)}/${decoded.slice(divider + 1)}`;
+}
+
+function readLocationState(): { page: PageName; symbol: string | null } {
+  const raw = window.location.hash.replace(/^#/, "");
+  if (!raw || raw.toLowerCase() === "home") return { page: "Home", symbol: null };
+  const [pagePart, symbolPart] = raw.split("/");
+  const page = locationPages.find(
+    (item) => item.toLowerCase() === pagePart.toLowerCase(),
+  );
+  return {
+    page: page ?? "Home",
+    symbol: symbolPart ? decodeMarketSymbol(symbolPart) : null,
+  };
+}
+
+function locationHash(page: PageName, symbol: string): string {
+  if (page === "Home") return "";
+  if (page === "Trade") return `#trade/${encodeMarketSymbol(symbol)}`;
+  return `#${page.toLowerCase()}`;
+}
 
 type DepthLevel = { price: string; totalQty: string };
 type OrderBookSnapshot = {
@@ -275,6 +318,48 @@ export function TerminalShell() {
   >("loading");
   const [chartSymbol, setChartSymbol] = useState("BTC/USDT");
   const chartSymbolRef = useRef("BTC/USDT");
+  const pageRef = useRef(activePage);
+  const symbolRef = useRef(chartSymbol);
+  const appliedHash = useRef<string | null>(null);
+  pageRef.current = activePage;
+  symbolRef.current = chartSymbol;
+
+  useLayoutEffect(() => {
+    const stored = readLocationState();
+    appliedHash.current = window.location.hash;
+    if (stored.symbol) {
+      chartSymbolRef.current = stored.symbol;
+      setChartSymbol(stored.symbol);
+    }
+    setActivePage(stored.page);
+    const onHashChange = () => {
+      const next = readLocationState();
+      if (next.symbol) {
+        chartSymbolRef.current = next.symbol;
+        setChartSymbol(next.symbol);
+      }
+      setActivePage(next.page);
+    };
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
+
+  useEffect(() => {
+    if (appliedHash.current === null) return;
+    if (appliedHash.current !== "synced") {
+      const stored = readLocationState();
+      if (pageRef.current !== stored.page) return;
+      if (stored.symbol && symbolRef.current !== stored.symbol) return;
+      appliedHash.current = "synced";
+    }
+    const hash = locationHash(pageRef.current, symbolRef.current);
+    if (window.location.hash === hash) return;
+    window.history.replaceState(
+      null,
+      "",
+      `${window.location.pathname}${window.location.search}${hash}`,
+    );
+  }, [activePage, chartSymbol]);
   const [externalPrice, setExternalPrice] = useState<string | null>(null);
   const [selectedMarketId, setSelectedMarketId] = useState("");
   const [orderBook, setOrderBook] = useState<OrderBookSnapshot>({
