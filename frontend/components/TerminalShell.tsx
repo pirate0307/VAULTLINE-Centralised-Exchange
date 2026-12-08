@@ -1843,7 +1843,7 @@ export function TerminalShell() {
                   ? tradingUnavailableMessage
                   : orderType === "MARKET"
                   ? "Executes against the best available VAULTLINE prices. Any unfilled remainder is canceled."
-                  : "Limit orders rest on the VAULTLINE book and fill when the live Binance price reaches your price."}
+                  : "Limit orders execute against the VAULTLINE book. A buy fills only when another account is selling at or below that price."}
               </p>
             </section>
             <section className="panel history-panel">
