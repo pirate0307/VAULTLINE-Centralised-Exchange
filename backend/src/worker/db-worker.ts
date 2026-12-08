@@ -245,6 +245,19 @@ export async function persistTradeToDB(
     const buyerOrder = orders.get(String(trade.buyerOrderId));
     const sellerOrder = orders.get(String(trade.sellerOrderId));
 
+    const participantResult = await client.query(
+      `SELECT id
+       FROM users
+       WHERE username = 'vaultline-book'
+         AND id IN ($1::int, $2::int)`,
+      [trade.buyerId, trade.sellerId],
+    );
+    if (participantResult.rows.length > 0) {
+      throw new PermanentMessageError(
+        'A trade needs a buy and a sell from two customer accounts',
+      );
+    }
+
     if (
       !buyerOrder ||
       !sellerOrder ||

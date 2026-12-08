@@ -82,6 +82,9 @@ describe('database worker settlement', () => {
           rowCount: 2,
         };
       }
+      if (sql.includes('vaultline-book')) {
+        return { rows: [], rowCount: 0 };
+      }
       if (sql.includes('SELECT id FROM trades')) {
         return { rows: [{ id: 90 }], rowCount: 1 };
       }
@@ -164,6 +167,9 @@ describe('database worker settlement', () => {
           ],
           rowCount: 2,
         };
+      }
+      if (sql.includes('vaultline-book')) {
+        return { rows: [], rowCount: 0 };
       }
       if (sql.includes('SELECT id FROM trades')) {
         return { rows: [], rowCount: 0 };

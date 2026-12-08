@@ -1842,8 +1842,8 @@ export function TerminalShell() {
                 {!isTradableMarket
                   ? tradingUnavailableMessage
                   : orderType === "MARKET"
-                  ? "Executes against the best available VAULTLINE prices. Any unfilled remainder is canceled."
-                  : "Limit orders execute against the VAULTLINE book. A buy fills only when another account is selling at or below that price."}
+                  ? "Fills only against resting orders from other accounts. Any size nobody is offering is canceled."
+                  : "Rests on the book until another account crosses it. A buy needs a sell at or below your price. A sell needs a buy at or above your price."}
               </p>
             </section>
             <section className="panel history-panel">
