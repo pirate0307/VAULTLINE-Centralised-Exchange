@@ -14,6 +14,7 @@ import {
   Wallet,
 } from "lucide-react";
 import {
+  CandlestickSeries,
   ColorType,
   LineSeries,
   createChart,
@@ -25,6 +26,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "re
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { BRAND } from "../config/brand";
+import { BINANCE_ENDPOINTS } from "../src/features/market-feed/config/endpoints";
 import {
   apiRequest,
   clearSessionToken,
@@ -132,7 +134,46 @@ type ApiOrder = {
   status: string;
 };
 type OrderList = { success: boolean; orders: ApiOrder[] };
-type ChartPoint = { time: number; value: number };
+type ReferenceCandle = {
+  time: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+};
+type AppNotification = {
+  id: number;
+  text: string;
+  at: number;
+  unread: boolean;
+};
+
+const referenceRestHosts = [...BINANCE_ENDPOINTS.rest].sort(
+  (left, right) => Number(left.includes("binance.com")) - Number(right.includes("binance.com")),
+);
+const referenceSocketHosts = [...BINANCE_ENDPOINTS.websocket].sort(
+  (left, right) => Number(left.includes("binance.com")) - Number(right.includes("binance.com")),
+);
+
+function referenceSymbol(symbol: string): string {
+  return symbol.replace("/", "").toUpperCase();
+}
+
+async function fetchReference(path: string): Promise<Response | null> {
+  try {
+    return await Promise.any(
+      referenceRestHosts.map(async (host) => {
+        const response = await fetch(`${host}${path}`, {
+          signal: AbortSignal.timeout(8000),
+        });
+        if (!response.ok) throw new Error(String(response.status));
+        return response;
+      }),
+    );
+  } catch {
+    return null;
+  }
+}
 
 const positiveDecimalField = z
   .string()
@@ -173,11 +214,18 @@ function Chart({
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
-  const seriesRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const seriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const executionSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
   const fittedSymbolRef = useRef("");
-  const [externalPoints, setExternalPoints] = useState<ChartPoint[]>([]);
+  const statusRef = useRef("");
+  const [referenceClose, setReferenceClose] = useState<number | null>(null);
   const [sourceStatus, setSourceStatus] = useState("connecting");
+
+  const markStatus = (next: string) => {
+    if (statusRef.current === next) return;
+    statusRef.current = next;
+    setSourceStatus(next);
+  };
 
   useEffect(() => {
     if (!containerRef.current) return;
@@ -199,17 +247,20 @@ function Chart({
         horzLine: { color: "#238263" },
       },
     });
-    const series = chart.addSeries(LineSeries, {
-      color: "#238263",
-      lineWidth: 2,
-      priceLineVisible: false,
+    const series = chart.addSeries(CandlestickSeries, {
+      upColor: "#238263",
+      downColor: "#c45148",
+      borderVisible: false,
+      wickUpColor: "#238263",
+      wickDownColor: "#c45148",
+      priceLineVisible: true,
     });
     const executionSeries = chart.addSeries(LineSeries, {
       color: "#f0ad3e",
-      lineVisible: true,
+      lineVisible: false,
       pointMarkersVisible: true,
       lineWidth: 1,
-      pointMarkersRadius: 5,
+      pointMarkersRadius: 4,
       priceLineVisible: false,
       lastValueVisible: false,
       crosshairMarkerVisible: false,
@@ -225,78 +276,162 @@ function Chart({
     };
   }, []);
 
-    useEffect(() => {
-    const points = [...trades]
-      .map((trade) => {
-        const time = Math.floor(new Date(trade.executed_at).getTime() / 1000);
-        const value = Number(trade.price);
-        return Number.isFinite(time) && Number.isFinite(value) ? { time, value } : null;
-      })
-      .filter((point): point is ChartPoint => point !== null)
-      .sort((a, b) => a.time - b.time);
-    const unique = new Map<number, ChartPoint>();
-    for (const point of points) unique.set(point.time, point);
-    const next = [...unique.values()];
-    setExternalPoints(next);
-    const last = next[next.length - 1];
-    onExternalPrice(last ? String(last.value) : null);
-    setSourceStatus(next.length > 0 ? "VAULTLINE trades" : "waiting for VAULTLINE trades");
-  }, [trades, symbol, onExternalPrice]);
-
   useEffect(() => {
-    if (!seriesRef.current || !chartRef.current) return;
-    seriesRef.current.setData(
-      externalPoints.map((point) => ({
-        time: point.time as Time,
-        value: point.value,
-      })),
-    );
-    if (externalPoints.length > 0 && fittedSymbolRef.current !== symbol) {
-      chartRef.current.timeScale().fitContent();
-      fittedSymbolRef.current = symbol;
-    }
-  }, [externalPoints, symbol]);
+    let stopped = false;
+    let socket: WebSocket | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let hostIndex = 0;
+    let publishedAt = 0;
+    const pair = referenceSymbol(symbol);
+    fittedSymbolRef.current = "";
+    setReferenceClose(null);
+    markStatus("connecting");
+
+    const publish = (close: number) => {
+      const now = Date.now();
+      if (publishedAt !== 0 && now - publishedAt < 2000) return;
+      publishedAt = now;
+      onExternalPrice(String(close));
+    };
+
+    const draw = (candles: ReferenceCandle[]) => {
+      if (!seriesRef.current || candles.length === 0) return;
+      seriesRef.current.setData(
+        candles.map((candle) => ({
+          time: candle.time as Time,
+          open: candle.open,
+          high: candle.high,
+          low: candle.low,
+          close: candle.close,
+        })),
+      );
+      if (fittedSymbolRef.current !== symbol) {
+        chartRef.current?.timeScale().fitContent();
+        fittedSymbolRef.current = symbol;
+      }
+      const close = candles[candles.length - 1].close;
+      setReferenceClose(close);
+      publish(close);
+    };
+
+    const load = async () => {
+      const response = await fetchReference(
+        `/api/v3/klines?symbol=${pair}&interval=1m&limit=240`,
+      );
+      if (stopped || !response) {
+        if (!stopped) {
+          markStatus("reference unavailable");
+          onExternalPrice(null);
+        }
+        return false;
+      }
+      const rows = (await response.json()) as Array<
+        [number, string, string, string, string, ...unknown[]]
+      >;
+      if (stopped || !Array.isArray(rows)) return false;
+      const candles = rows
+        .map((row) => ({
+          time: Math.floor(Number(row[0]) / 1000),
+          open: Number(row[1]),
+          high: Number(row[2]),
+          low: Number(row[3]),
+          close: Number(row[4]),
+        }))
+        .filter((candle) =>
+          [candle.time, candle.open, candle.high, candle.low, candle.close].every(
+            Number.isFinite,
+          ),
+        );
+      if (candles.length === 0) {
+        markStatus("reference unavailable");
+        return false;
+      }
+      draw(candles);
+      markStatus("Binance 1m");
+      return true;
+    };
+
+    const connect = () => {
+      if (stopped) return;
+      const host = referenceSocketHosts[hostIndex % referenceSocketHosts.length];
+      socket = new WebSocket(`${host}/ws/${pair.toLowerCase()}@kline_1m`);
+      socket.onmessage = (event) => {
+        if (!seriesRef.current) return;
+        try {
+          const payload = JSON.parse(String(event.data)) as {
+            k?: { t: number; o: string; h: string; l: string; c: string };
+          };
+          const kline = payload.k;
+          if (!kline) return;
+          const candle = {
+            time: Math.floor(kline.t / 1000) as Time,
+            open: Number(kline.o),
+            high: Number(kline.h),
+            low: Number(kline.l),
+            close: Number(kline.c),
+          };
+          if (![candle.open, candle.high, candle.low, candle.close].every(Number.isFinite)) return;
+          seriesRef.current.update(candle);
+          publish(candle.close);
+          markStatus("Binance 1m · live");
+        } catch {
+          /* ignore a malformed reference tick */
+        }
+      };
+      socket.onclose = () => {
+        if (stopped) return;
+        hostIndex += 1;
+        reconnectTimer = setTimeout(connect, 1500);
+      };
+    };
+
+    void load().then((ready) => {
+      if (ready && !stopped) connect();
+    });
+
+    return () => {
+      stopped = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      socket?.close();
+    };
+  }, [symbol, onExternalPrice]);
 
   useEffect(() => {
     if (!executionSeriesRef.current) return;
+    if (referenceClose === null) {
+      executionSeriesRef.current.setData([]);
+      return;
+    }
+    const low = referenceClose * 0.85;
+    const high = referenceClose * 1.15;
     const pointsBySecond = new Map<number, { time: Time; value: number }>();
-    const earliestChartTime = externalPoints[0]?.time ?? -Infinity;
-    const latestChartTime =
-      externalPoints[externalPoints.length - 1]?.time ?? Infinity;
-    for (const trade of [...trades].sort(
-      (a, b) =>
-        new Date(a.executed_at).getTime() - new Date(b.executed_at).getTime(),
-    )) {
+    for (const trade of trades) {
       const timestamp = Math.floor(new Date(trade.executed_at).getTime() / 1000);
       const value = Number(trade.price);
       if (
         Number.isFinite(timestamp) &&
         Number.isFinite(value) &&
-        timestamp >= earliestChartTime &&
-        timestamp <= latestChartTime
+        value >= low &&
+        value <= high
       ) {
-        pointsBySecond.set(timestamp, {
-          time: timestamp as Time,
-          value,
-        });
+        pointsBySecond.set(timestamp, { time: timestamp as Time, value });
       }
     }
     executionSeriesRef.current.setData([...pointsBySecond.values()]);
-    if (pointsBySecond.size > 0) chartRef.current?.timeScale().fitContent();
-  }, [externalPoints, symbol, trades]);
+  }, [referenceClose, trades]);
 
   return (
     <>
       <div
         ref={containerRef}
         className="real-chart"
-        aria-label={`${symbol} VAULTLINE trade chart`}
+        aria-label={`${symbol} reference chart`}
       />
       <div className="chart-mode-note">
-        VAULTLINE trades · {sourceStatus}
+        {sourceStatus}
       </div>
       <div className="chart-trade-legend">
-        <i /> VAULTLINE execution markers
+        <i /> VAULTLINE fills near the reference price
       </div>
     </>
   );
@@ -374,6 +509,13 @@ export function TerminalShell() {
   const [orderHistory, setOrderHistory] = useState<ApiOrder[]>([]);
   const [user, setUser] = useState<CurrentUser | null>(null);
   const [accountPassword, setAccountPassword] = useState("");
+  const [referencePrices, setReferencePrices] = useState<Record<string, string>>({});
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const notificationId = useRef(1);
+  const utilityRef = useRef<HTMLDivElement>(null);
   const [historyTab, setHistoryTab] = useState<HistoryTab>("Open orders");
   const [connection, setConnection] = useState("connecting");
   const [refreshVersion, setRefreshVersion] = useState(0);
@@ -502,6 +644,104 @@ export function TerminalShell() {
       active = false;
     };
   }, [refreshVersion]);
+
+  useEffect(() => {
+    if (markets.length === 0) return;
+    let stopped = false;
+    let socket: WebSocket | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let hostIndex = 0;
+    const streams = markets
+      .map((market) => `${referenceSymbol(market.symbol).toLowerCase()}@miniTicker`)
+      .join("/");
+
+    const connect = () => {
+      if (stopped) return;
+      const host = referenceSocketHosts[hostIndex % referenceSocketHosts.length];
+      socket = new WebSocket(`${host}/stream?streams=${streams}`);
+      socket.onmessage = (event) => {
+        try {
+          const payload = JSON.parse(String(event.data)) as {
+            data?: { s?: string; c?: string };
+          };
+          const symbol = payload.data?.s;
+          const price = payload.data?.c;
+          if (!symbol || !price) return;
+          setReferencePrices((current) =>
+            current[symbol] === price ? current : { ...current, [symbol]: price },
+          );
+        } catch {
+          /* ignore a malformed ticker */
+        }
+      };
+      socket.onclose = () => {
+        if (stopped) return;
+        hostIndex += 1;
+        reconnectTimer = setTimeout(connect, 2000);
+      };
+    };
+
+    connect();
+    return () => {
+      stopped = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      socket?.close();
+    };
+  }, [markets]);
+
+  useEffect(() => {
+    const text = notice.trim();
+    if (!text) return;
+    setNotifications((current) => [
+      { id: notificationId.current++, text, at: Date.now(), unread: true },
+      ...current,
+    ].slice(0, 20));
+  }, [notice]);
+
+  useEffect(() => {
+    const text = pageError.trim();
+    if (!text) return;
+    setNotifications((current) => [
+      { id: notificationId.current++, text, at: Date.now(), unread: true },
+      ...current,
+    ].slice(0, 20));
+  }, [pageError]);
+
+  useEffect(() => {
+    if (connection !== "connected" && connection !== "reconnecting") return;
+    const text = connection === "connected"
+      ? "Market WebSocket connected."
+      : "Market WebSocket is reconnecting.";
+    setNotifications((current) => {
+      if (current[0]?.text === text) return current;
+      return [
+        { id: notificationId.current++, text, at: Date.now(), unread: true },
+        ...current,
+      ].slice(0, 20);
+    });
+  }, [connection]);
+
+  useEffect(() => {
+    if (!searchOpen && !notificationsOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (!utilityRef.current?.contains(event.target as Node)) {
+        setSearchOpen(false);
+        setNotificationsOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setSearchOpen(false);
+        setNotificationsOpen(false);
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [searchOpen, notificationsOpen]);
 
   useEffect(() => {
     if (!selectedMarketId) {
@@ -1025,6 +1265,28 @@ export function TerminalShell() {
     orderBook.bids[0] && orderBook.asks[0]
       ? Number(orderBook.asks[0].price) - Number(orderBook.bids[0].price)
       : null;
+  const searchText = searchQuery.trim().toLowerCase();
+  const searchablePages: AuthReturnPage[] = [
+    "Home",
+    "Markets",
+    "Trade",
+    "Futures",
+    "P2P",
+    "Earn",
+    "Wallet",
+    ...(user?.isAdmin ? (["Admin"] as const) : []),
+  ];
+  const pageHits = searchablePages.filter(
+    (page) => !searchText || page.toLowerCase().includes(searchText),
+  );
+  const marketHits = markets.filter((market) => {
+    if (!searchText) return true;
+    return (
+      market.symbol.toLowerCase().includes(searchText) ||
+      market.baseAsset.toLowerCase().includes(searchText)
+    );
+  });
+  const unreadCount = notifications.filter((item) => item.unread).length;
 
   return (
     <>
@@ -1056,17 +1318,99 @@ export function TerminalShell() {
             </button>
           )}
         </nav>
-        <div className="top-actions">
-          {activePage !== "Home" && (
-            <>
-              <button className="icon-button" aria-label="Search">
-                <Search size={16} />
-              </button>
-              <button className="icon-button" aria-label="Notifications">
-                <Bell size={16} />
-              </button>
-            </>
-          )}
+        <div className="top-actions" ref={utilityRef}>
+          <div className="utility-anchor">
+            <button
+              className="icon-button"
+              aria-label="Search"
+              aria-expanded={searchOpen}
+              onClick={() => {
+                setSearchOpen((open) => !open);
+                setNotificationsOpen(false);
+              }}
+            >
+              <Search size={16} />
+            </button>
+            {searchOpen && (
+              <div className="utility-pop" role="dialog" aria-label="Search">
+                <h2>Search</h2>
+                <input
+                  autoFocus
+                  value={searchQuery}
+                  placeholder="Market or page"
+                  aria-label="Search markets and pages"
+                  onChange={(event) => setSearchQuery(event.target.value)}
+                />
+                {marketHits.length === 0 && pageHits.length === 0 && (
+                  <p className="utility-empty">No matches.</p>
+                )}
+                {marketHits.map((market) => (
+                  <button
+                    className="utility-hit"
+                    type="button"
+                    key={market.marketId}
+                    onClick={() => {
+                      selectMarket(market.marketId);
+                      setSearchOpen(false);
+                      setSearchQuery("");
+                    }}
+                  >
+                    <span>{market.symbol}</span>
+                    <small>
+                      {referencePrices[referenceSymbol(market.symbol)]
+                        ? compactAmount(referencePrices[referenceSymbol(market.symbol)])
+                        : "Spot market"}
+                    </small>
+                  </button>
+                ))}
+                {pageHits.map((page) => (
+                  <button
+                    className="utility-hit"
+                    type="button"
+                    key={page}
+                    onClick={() => {
+                      navigateToPage(page);
+                      setSearchOpen(false);
+                    }}
+                  >
+                    <span>{page}</span>
+                    <small>Page</small>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+          <div className="utility-anchor">
+            <button
+              className="icon-button"
+              aria-label="Notifications"
+              aria-expanded={notificationsOpen}
+              onClick={() => {
+                setNotificationsOpen((open) => !open);
+                setSearchOpen(false);
+                setNotifications((current) =>
+                  current.map((item) => ({ ...item, unread: false })),
+                );
+              }}
+            >
+              <Bell size={16} />
+              {unreadCount > 0 && <span className="bell-count">{unreadCount}</span>}
+            </button>
+            {notificationsOpen && (
+              <div className="utility-pop" role="dialog" aria-label="Notifications">
+                <h2>Notifications</h2>
+                {notifications.length === 0 && (
+                  <p className="utility-empty">No notifications yet.</p>
+                )}
+                {notifications.map((item) => (
+                  <div className="utility-note" key={item.id}>
+                    <span>{item.text}</span>
+                    <small>{new Date(item.at).toLocaleTimeString()}</small>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
           <button
             className="outline-button"
             onClick={() => navigateToPage("Wallet")}
@@ -1099,10 +1443,12 @@ export function TerminalShell() {
             >
               <Star size={13} />
               <span>{market.symbol}</span>
-              <strong>
-                {market.lastPrice
-                  ? `${compactAmount(market.lastPrice)} ${market.quoteAsset}`
-                  : "No trades"}
+              <strong title="Binance reference price">
+                {referencePrices[referenceSymbol(market.symbol)]
+                  ? compactAmount(referencePrices[referenceSymbol(market.symbol)])
+                  : market.lastPrice
+                    ? compactAmount(market.lastPrice)
+                    : "—"}
               </strong>
             </button>
           ))}
@@ -1153,12 +1499,12 @@ export function TerminalShell() {
                 </div>
                 <div className="pair-stats">
                   <div>
-                    <span>Last VAULTLINE trade</span>
+                    <span>Reference price</span>
                     <strong>
                       {externalPrice
                         ? compactAmount(externalPrice)
-                        : selectedMarket?.lastPrice
-                          ? compactAmount(selectedMarket.lastPrice)
+                        : referencePrices[referenceSymbol(chartSymbol)]
+                          ? compactAmount(referencePrices[referenceSymbol(chartSymbol)])
                           : "—"}
                     </strong>
                   </div>
@@ -1195,7 +1541,7 @@ export function TerminalShell() {
               </div>
               <div className="toolbar">
                 <div className="tool-group">
-                  <span>VAULTLINE trade chart</span>
+                  <span>Reference chart · 1m</span>
                   <span className="divider" />
                   <span>VAULTLINE executions: {marketTrades.length}</span>
                 </div>
