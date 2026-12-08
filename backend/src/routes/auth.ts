@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { Router, type Request, type Response } from 'express';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
+import { assignPublicId, createPublicId, ensureUserPublicIds } from '../auth/public-id.js';
 import { dbPool } from '../config/db.js';
 import { sendMail, smtpConfigured } from '../mail.js';
 import {
@@ -34,6 +35,7 @@ type AccountRow = {
   username: string;
   email_verified: boolean;
   is_admin: boolean;
+  public_id?: string | null;
 };
 
 function parseCredentials(req: Request, res: Response) {
@@ -70,9 +72,16 @@ function publicUser(user: AccountRow) {
   return {
     id: user.id,
     username: user.username,
+    publicId: user.public_id?.trim() ?? '',
     emailVerified: user.email_verified,
     isAdmin: user.is_admin,
   };
+}
+
+async function withPublicId(user: AccountRow): Promise<AccountRow> {
+  await ensureUserPublicIds();
+  if (user.public_id) return user;
+  return { ...user, public_id: await assignPublicId(user.id) };
 }
 
 async function syncAdminFlag(user: AccountRow): Promise<AccountRow> {
@@ -120,18 +129,39 @@ router.post('/register', async (req: Request, res: Response): Promise<void> => {
   const passwordHash = await bcrypt.hash(credentials.password, 12);
   const client = await dbPool.connect();
   try {
+    await ensureUserPublicIds();
     await client.query('BEGIN');
-    const userResult = await client.query(
-      `INSERT INTO users (username, password_hash, email_verified, is_admin)
-       VALUES ($1, $2, TRUE, $3)
-       RETURNING id, username, email_verified, is_admin`,
-      [
-        credentials.username,
-        passwordHash,
-        adminUsernames().includes(credentials.username),
-      ],
-    );
-    const user = userResult.rows[0] as AccountRow;
+    let user: AccountRow | undefined;
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      try {
+        await client.query('SAVEPOINT register_user');
+        const userResult = await client.query(
+          `INSERT INTO users (username, password_hash, email_verified, is_admin, public_id)
+           VALUES ($1, $2, TRUE, $3, $4)
+           RETURNING id, username, email_verified, is_admin, public_id`,
+          [
+            credentials.username,
+            passwordHash,
+            adminUsernames().includes(credentials.username),
+            createPublicId(),
+          ],
+        );
+        await client.query('RELEASE SAVEPOINT register_user');
+        user = userResult.rows[0] as AccountRow;
+        break;
+      } catch (error) {
+        await client.query('ROLLBACK TO SAVEPOINT register_user');
+        const constraint =
+          typeof error === 'object' && error !== null && 'constraint' in error
+            ? String(error.constraint)
+            : '';
+        if (constraint.includes('public_id')) continue;
+        throw error;
+      }
+    }
+    if (!user) {
+      throw new Error('Could not assign a public user id');
+    }
 
     await client.query(
       `INSERT INTO balances (user_id, asset_id, total_amount, locked_amount)
@@ -182,8 +212,9 @@ router.post('/login', async (req: Request, res: Response): Promise<void> => {
 
   try {
     assertAuthConfigured();
+    await ensureUserPublicIds();
     const userResult = await dbPool.query(
-      `SELECT id, username, password_hash, email_verified, is_admin
+      `SELECT id, username, password_hash, email_verified, is_admin, public_id
        FROM users
        WHERE username = $1`,
       [credentials.username],
@@ -194,7 +225,7 @@ router.post('/login', async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
-    const account = await withoutEmailGate(await syncAdminFlag(user));
+    const account = await withPublicId(await withoutEmailGate(await syncAdminFlag(user)));
     const token = setAuthCookie(res, String(account.id));
     res.status(200).json({
       success: true,
@@ -210,8 +241,9 @@ router.post('/login', async (req: Request, res: Response): Promise<void> => {
 router.get('/me', requireAuth, async (_req: Request, res: Response): Promise<void> => {
   try {
     const userId = getAuthenticatedUserId(res);
+    await ensureUserPublicIds();
     const userResult = await dbPool.query(
-      'SELECT id, username, email_verified, is_admin FROM users WHERE id = $1',
+      'SELECT id, username, email_verified, is_admin, public_id FROM users WHERE id = $1',
       [userId],
     );
     const user = userResult.rows[0] as AccountRow | undefined;
@@ -220,7 +252,7 @@ router.get('/me', requireAuth, async (_req: Request, res: Response): Promise<voi
       res.status(401).json({ error: 'Account no longer exists' });
       return;
     }
-    const account = await withoutEmailGate(await syncAdminFlag(user));
+    const account = await withPublicId(await withoutEmailGate(await syncAdminFlag(user)));
     res.status(200).json({ user: publicUser(account) });
   } catch (error) {
     console.error('Failed to load authenticated user:', error);
@@ -251,11 +283,12 @@ router.post('/verify/request', requireAuth, async (_req: Request, res: Response)
 router.post('/verify', requireAuth, async (_req: Request, res: Response): Promise<void> => {
   try {
     const userId = getAuthenticatedUserId(res);
+    await ensureUserPublicIds();
     const userResult = await dbPool.query(
       `UPDATE users
        SET email_verified = TRUE
        WHERE id = $1
-       RETURNING id, username, email_verified, is_admin`,
+       RETURNING id, username, email_verified, is_admin, public_id`,
       [userId],
     );
     const user = userResult.rows[0] as AccountRow | undefined;
@@ -263,7 +296,7 @@ router.post('/verify', requireAuth, async (_req: Request, res: Response): Promis
       res.status(401).json({ error: 'Account no longer exists' });
       return;
     }
-    res.status(200).json({ success: true, user: publicUser(user) });
+    res.status(200).json({ success: true, user: publicUser(await withPublicId(user)) });
   } catch (error) {
     console.error('Email verification failed:', error);
     res.status(500).json({ error: 'Unable to verify the account' });

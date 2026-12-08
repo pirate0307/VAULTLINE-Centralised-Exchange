@@ -58,7 +58,7 @@ type EarnSubscription = {
 };
 
 type AdminOverview = {
-  users: Array<{ id: number; username: string; emailVerified: boolean; isAdmin: boolean }>;
+  users: Array<{ id: number; username: string; publicId?: string; emailVerified: boolean; isAdmin: boolean }>;
   balances: Array<{ username: string; symbol: string; totalAmount: string; lockedAmount: string }>;
   openOrders: Array<{ id: number; username: string; symbol: string; side: string; price: string; qty: string; status: string }>;
   markets: Array<{ id: number; symbol: string; status: string }>;
@@ -554,6 +554,7 @@ export function AdminPage() {
           {overview.users.map((user) => (
             <div className="open-order" key={user.id}>
               <strong>{user.username}</strong>
+              <span>{user.publicId || "--------"}</span>
               <span>{user.emailVerified ? "Verified" : "Unverified"}</span>
               <span>{user.isAdmin ? "Operator" : "User"}</span>
               <input

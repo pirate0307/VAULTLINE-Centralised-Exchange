@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from 'express';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
+import { ensureUserPublicIds } from '../auth/public-id.js';
 import { dbPool } from '../config/db.js';
 import { getAuthenticatedUserId, requireAuth } from '../middleware/auth.js';
 
@@ -21,9 +22,10 @@ router.use(requireAuth);
 router.get('/overview', async (req: Request, res: Response): Promise<void> => {
   if (!(await requireOperator(req, res))) return;
   try {
+    await ensureUserPublicIds();
     const [users, balances, orders, markets] = await Promise.all([
       dbPool.query(
-        `SELECT id, username, email_verified AS "emailVerified", is_admin AS "isAdmin", created_at AS "createdAt"
+        `SELECT id, username, public_id AS "publicId", email_verified AS "emailVerified", is_admin AS "isAdmin", created_at AS "createdAt"
          FROM users
          ORDER BY id DESC
          LIMIT 100`,

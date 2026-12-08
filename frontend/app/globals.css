@@ -365,6 +365,16 @@ input {
   padding-bottom: 16px;
 }
 
+.book-rows {
+  max-height: 260px;
+  overflow: auto;
+}
+
+.book-row .user-code {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.03em;
+}
+
 .book-head,
 .book-row,
 .recent-header,

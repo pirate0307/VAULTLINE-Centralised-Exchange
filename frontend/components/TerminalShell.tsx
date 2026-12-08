@@ -109,7 +109,12 @@ function locationHash(page: PageName, symbol: string): string {
   return `#${page.toLowerCase()}`;
 }
 
-type DepthLevel = { price: string; totalQty: string };
+type DepthLevel = {
+  orderId?: string;
+  price: string;
+  totalQty: string;
+  userId?: string;
+};
 type OrderBookSnapshot = {
   marketId: number | string;
   symbol: string;
@@ -1120,6 +1125,7 @@ export function TerminalShell() {
                 {order.side}
               </span>
               <span>
+                {user?.publicId ? `${user.publicId} · ` : ""}
                 {order.market_symbol ? `${order.market_symbol} · ` : ""}
                 {order.type === "MARKET"
                   ? `${compactAmount(order.filled_qty)} ${assets.base} · Market`
@@ -1593,26 +1599,26 @@ export function TerminalShell() {
               <div className="panel-header">
                 <div>
                   <h2>VAULTLINE order book</h2>
-                  <p className="muted">{chartSymbol}</p>
+                  <p className="muted">Every resting order · {chartSymbol}</p>
                 </div>
                 <span className={`status-dot ${connection === "connected" ? "" : "offline"}`} />
               </div>
               <div className="book-head">
                 <span>Price ({chartQuoteAsset})</span>
                 <span>Size ({chartBaseAsset})</span>
-                <span>Total</span>
+                <span>User</span>
               </div>
               <div className="book-rows">
-                {isTradableMarket && orderBook.asks.slice(0, 8).reverse().map((level) => (
+                {isTradableMarket && orderBook.asks.map((level) => (
                   <button
                     className="book-row ask"
-                    key={`ask-${level.price}`}
+                    key={`ask-${level.orderId ?? level.price}`}
                     onClick={() => fillFromBook(level.price)}
                     aria-label={`Set limit price to ${level.price}`}
                   >
                     <span>{compactAmount(level.price)}</span>
                     <span>{compactAmount(level.totalQty)}</span>
-                    <span>Use</span>
+                    <span className="user-code">{level.userId || "--------"}</span>
                   </button>
                 ))}
                 {isTradableMarket && orderBook.asks.length === 0 && (
@@ -1630,16 +1636,16 @@ export function TerminalShell() {
                 <span>{chartQuoteAsset}</span>
               </div>
               <div className="book-rows">
-                {isTradableMarket && orderBook.bids.slice(0, 8).map((level) => (
+                {isTradableMarket && orderBook.bids.map((level) => (
                   <button
                     className="book-row bid"
-                    key={`bid-${level.price}`}
+                    key={`bid-${level.orderId ?? level.price}`}
                     onClick={() => fillFromBook(level.price)}
                     aria-label={`Set limit price to ${level.price}`}
                   >
                     <span>{compactAmount(level.price)}</span>
                     <span>{compactAmount(level.totalQty)}</span>
-                    <span>Use</span>
+                    <span className="user-code">{level.userId || "--------"}</span>
                   </button>
                 ))}
                 {isTradableMarket && orderBook.bids.length === 0 && (
@@ -1869,7 +1875,7 @@ export function TerminalShell() {
           <footer className="statusbar">
             <span><i className={`status-dot ${pageError ? "offline" : ""}`} /> {pageError ? "API unavailable" : "Spot API ready"}</span>
             <span>WebSocket <b>{connection}</b></span>
-            <span>{user ? `Account · ${user.username}` : "Sign in to place orders"}</span>
+            <span>{user ? `Account · ${user.username}${user.publicId ? ` · ${user.publicId}` : ""}` : "Sign in to place orders"}</span>
             <span className="footer-spacer" />
             <span>Internal book and trades</span>
             <span>VAULTLINE</span>

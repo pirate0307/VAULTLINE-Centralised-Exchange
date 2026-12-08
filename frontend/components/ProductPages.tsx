@@ -33,6 +33,7 @@ export type ApiBalance = {
 export type CurrentUser = {
   id: number;
   username: string;
+  publicId?: string;
   emailVerified?: boolean;
   isAdmin?: boolean;
 };
