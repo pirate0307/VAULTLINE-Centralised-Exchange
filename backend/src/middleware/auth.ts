@@ -38,10 +38,11 @@ function getAuthCookieOptions() {
     secure,
     sameSite,
     path: '/',
+    partitioned: sameSite === 'none',
   };
 }
 
-export function setAuthCookie(res: Response, userId: string): void {
+export function setAuthCookie(res: Response, userId: string): string {
   const token = jwt.sign({}, getJwtSecret(), {
     subject: userId,
     expiresIn: '1d',
@@ -50,6 +51,7 @@ export function setAuthCookie(res: Response, userId: string): void {
     ...getAuthCookieOptions(),
     maxAge: 24 * 60 * 60 * 1000,
   });
+  return token;
 }
 
 export function clearAuthCookie(res: Response): void {
@@ -64,13 +66,23 @@ export function getAuthenticatedUserId(res: Response): string {
   return userId;
 }
 
+function readAuthToken(req: Request): string | null {
+  const header = req.headers.authorization;
+  if (typeof header === 'string') {
+    const [scheme, bearer] = header.split(' ');
+    if (scheme?.toLowerCase() === 'bearer' && bearer) return bearer.trim();
+  }
+  const cookie: unknown = req.cookies?.[COOKIE_NAME];
+  return typeof cookie === 'string' && cookie ? cookie : null;
+}
+
 export function requireAuth(
   req: Request,
   res: Response,
   next: NextFunction,
 ): void {
-  const token: unknown = req.cookies?.[COOKIE_NAME];
-  if (typeof token !== 'string') {
+  const token = readAuthToken(req);
+  if (!token) {
     res.status(401).json({ error: 'Authentication required' });
     return;
   }

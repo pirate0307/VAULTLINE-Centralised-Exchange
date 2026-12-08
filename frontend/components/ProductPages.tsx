@@ -3,15 +3,12 @@
 import {
   BarChart3,
   ChevronRight,
-  Clock3,
   LockKeyhole,
-  MessageCircle,
   ShieldCheck,
-  Users,
   X,
 } from "lucide-react";
 import { type FormEvent, useState } from "react";
-import { apiRequest } from "../src/lib/api";
+import { apiRequest, saveSessionToken } from "../src/lib/api";
 
 export type ApiMarket = {
   marketId: number;
@@ -23,42 +20,6 @@ export type ApiMarket = {
   lastPrice: string | null;
   lastTradeAt: string | null;
 };
-
-export const CHART_MARKETS = [
-  {
-    symbol: "BTC/USDT",
-    baseAsset: "BTC",
-    quoteAsset: "USDT",
-    binanceSymbol: "BTCUSDT",
-  },
-  {
-    symbol: "ETH/USDT",
-    baseAsset: "ETH",
-    quoteAsset: "USDT",
-    binanceSymbol: "ETHUSDT",
-  },
-  {
-    symbol: "SOL/USDT",
-    baseAsset: "SOL",
-    quoteAsset: "USDT",
-    binanceSymbol: "SOLUSDT",
-  },
-  {
-    symbol: "XRP/USDT",
-    baseAsset: "XRP",
-    quoteAsset: "USDT",
-    binanceSymbol: "XRPUSDT",
-  },
-  {
-    symbol: "BNB/USDT",
-    baseAsset: "BNB",
-    quoteAsset: "USDT",
-    binanceSymbol: "BNBUSDT",
-  },
-] as const;
-export const TRADABLE_MARKETS: ReadonlySet<string> = new Set(
-  CHART_MARKETS.map((market) => market.symbol),
-);
 
 export type ApiBalance = {
   assetId: number;
@@ -72,6 +33,8 @@ export type ApiBalance = {
 export type CurrentUser = {
   id: number;
   username: string;
+  emailVerified?: boolean;
+  isAdmin?: boolean;
 };
 
 function PageHeader({
@@ -105,7 +68,7 @@ type HelpArticle = {
   demoNotice: string;
 };
 
-function HelpButton({ slug, label }: { slug: HelpSlug; label: string }) {
+export function HelpButton({ slug, label }: { slug: HelpSlug; label: string }) {
   const [article, setArticle] = useState<HelpArticle | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -212,10 +175,7 @@ export function HomePage({
   onViewMarkets: () => void;
   onRetryMarkets: () => void;
 }) {
-  const tradableCount =
-    marketsStatus === "ready"
-      ? markets.filter((market) => TRADABLE_MARKETS.has(market.symbol)).length
-      : null;
+  const tradableCount = marketsStatus === "ready" ? markets.length : null;
 
   return (
     <div className="page-content landing-page">
@@ -279,7 +239,7 @@ export function HomePage({
           {markets.length > 0 ? (
             <div className="landing-market-list">
               {markets.slice(0, 5).map((market) => {
-                const tradable = TRADABLE_MARKETS.has(market.symbol);
+                const tradable = true;
                 return (
                   <div className="landing-market-row" key={market.marketId}>
                     <div className="landing-asset-name">
@@ -366,8 +326,8 @@ export function HomePage({
         <article>
           <span className="landing-benefit-icon"><LockKeyhole size={17} /></span>
           <div>
-            <strong>Clear project scope</strong>
-            <p>Futures, P2P, and Earn are labeled previews, not live services.</p>
+            <strong>Futures, P2P, and Earn</strong>
+            <p>Margin, escrow, and yield subscriptions use the same account balances.</p>
           </div>
         </article>
       </section>
@@ -395,46 +355,23 @@ export function MarketsPage({
   marketsStatus: "loading" | "ready" | "error";
   onSelectMarket: (symbol: string) => void;
 }) {
-  const marketsBySymbol = new Map(
-    markets.map((market) => [market.symbol, market]),
-  );
-  const chartMarketSymbols = new Set<string>(
-    CHART_MARKETS.map((market) => market.symbol),
-  );
-  const rows = [
-    ...markets.map((market) => ({
-      symbol: market.symbol,
-      baseAsset: market.baseAsset,
-      quoteAsset: market.quoteAsset,
-      market,
-      chartSupported: chartMarketSymbols.has(market.symbol),
-    })),
-    ...CHART_MARKETS.filter((market) => !marketsBySymbol.has(market.symbol)).map(
-      (market) => ({
-        symbol: market.symbol,
-        baseAsset: market.baseAsset,
-        quoteAsset: market.quoteAsset,
-        market: null,
-        chartSupported: true,
-      }),
-    ),
-  ];
+  const rows = markets.map((market) => ({
+    symbol: market.symbol,
+    baseAsset: market.baseAsset,
+    quoteAsset: market.quoteAsset,
+    market,
+  }));
 
   return (
     <div className="page-content">
       <PageHeader
         eyebrow="MARKET OVERVIEW"
         title="Available spot markets."
-        description="Five live reference pairs. Active VAULTLINE spot markets are available to trade."
+        description="Every active pair returned by the exchange is available to trade."
         action={
           <button
             className="cta small-cta"
-            onClick={() =>
-              onSelectMarket(
-                markets.find((market) => TRADABLE_MARKETS.has(market.symbol))
-                  ?.symbol ?? "BTC/USDT",
-              )
-            }
+            onClick={() => onSelectMarket(markets[0]?.symbol ?? "")}
           >
             Open terminal <ChevronRight size={14} />
           </button>
@@ -444,16 +381,12 @@ export function MarketsPage({
         <div className="card-title-row">
           <div>
             <h2>Spot markets</h2>
-            <p>
-              Database status controls trading; external reference charts remain
-              viewable.
-            </p>
+            <p>Prices, books, and recent trades come from VAULTLINE.</p>
           </div>
         </div>
         {marketsStatus === "error" && (
           <div className="market-api-notice" role="status">
-            VAULTLINE trading status is unavailable. You can still open the
-            external reference charts.
+            VAULTLINE markets could not be loaded.
           </div>
         )}
         <div className="asset-table market-table">
@@ -465,21 +398,13 @@ export function MarketsPage({
             <span />
           </div>
           {rows.map((row) => {
-            const tradable = Boolean(
-              marketsStatus === "ready" &&
-                row.market &&
-                TRADABLE_MARKETS.has(row.symbol),
-            );
+            const tradable = marketsStatus === "ready";
             const availability =
-              marketsStatus === "loading" && !row.market
-                ? "Checking database"
-                : marketsStatus === "error"
-                  ? "Status unavailable"
-                  : tradable
-                    ? "VAULTLINE spot"
-                    : row.market
-                      ? "Terminal not supported"
-                      : "Not listed for trading";
+              marketsStatus === "error"
+                ? "Status unavailable"
+                : marketsStatus === "loading"
+                  ? "Checking database"
+                  : "VAULTLINE spot";
 
             return (
               <div className="table-row" key={row.symbol}>
@@ -495,11 +420,9 @@ export function MarketsPage({
                   </div>
                 </div>
                 <strong className="mono">
-                  {row.market?.lastPrice
+                  {row.market.lastPrice
                     ? `${row.market.lastPrice} ${row.quoteAsset}`
-                    : row.market
-                      ? "No VAULTLINE trades"
-                      : "External chart"}
+                    : "No VAULTLINE trades"}
                 </strong>
                 <span
                   className={`market-status${tradable ? " is-tradable" : ""}`}
@@ -507,20 +430,14 @@ export function MarketsPage({
                   {availability}
                 </span>
                 <span>
-                  {row.market
-                    ? `${row.market.pricePrecision} / ${row.market.qtyPrecision}`
-                    : "—"}
+                  {`${row.market.pricePrecision} / ${row.market.qtyPrecision}`}
                 </span>
-                {row.chartSupported ? (
-                  <button
-                    className="row-action"
-                    onClick={() => onSelectMarket(row.symbol)}
-                  >
-                    {tradable ? "Trade" : "View chart"} <ChevronRight size={13} />
-                  </button>
-                ) : (
-                  <span className="market-action-disabled">Unavailable</span>
-                )}
+                <button
+                  className="row-action"
+                  onClick={() => onSelectMarket(row.symbol)}
+                >
+                  Trade <ChevronRight size={13} />
+                </button>
               </div>
             );
           })}
@@ -530,320 +447,64 @@ export function MarketsPage({
   );
 }
 
-export function FuturesPage() {
-  return (
-    <div className="page-content">
-      <PageHeader
-        eyebrow="DERIVATIVES"
-        title="Futures, with guardrails."
-        description="This section is a visual prototype only."
-        action={<HelpButton slug="futures" label="How futures work" />}
-      />
-      <div className="demo-banner">
-        Demo UI only — no futures orders, positions, margin, or settlement are connected.
-      </div>
-      <div className="futures-preview-grid">
-        <section className="page-card futures-preview-chart">
-          <div className="card-title-row">
-            <div>
-              <h2>Perpetual contract workspace</h2>
-              <p>Interface preview · no futures market data is loaded.</p>
-            </div>
-            <span className="preview-pill">UI PREVIEW</span>
-          </div>
-          <div className="futures-preview-instrument">
-            <div>
-              <span>Example contract layout</span>
-              <strong>BTC/USDT perpetual</strong>
-            </div>
-            <div>
-              <span>Mark / index price</span>
-              <strong>Not connected</strong>
-            </div>
-            <div>
-              <span>Funding</span>
-              <strong>Not calculated</strong>
-            </div>
-          </div>
-          <div
-            className="futures-chart-placeholder"
-            role="img"
-            aria-label="Illustrative futures chart placeholder; no futures data connected"
-          >
-            <div className="futures-chart-grid" />
-            <div className="futures-chart-message">
-              <Clock3 size={20} />
-              <strong>Futures feed not connected</strong>
-              <span>
-                External spot reference prices are not futures contract prices.
-              </span>
-            </div>
-          </div>
-          <div className="preview-caption">
-            <span>Chart controls preview</span>
-            <span>1m &nbsp; 5m &nbsp; 1h &nbsp; 1d</span>
-          </div>
-        </section>
-        <aside className="page-card futures-ticket-preview">
-          <div className="card-title-row">
-            <div>
-              <h2>Order ticket</h2>
-              <p>Controls shown for layout only.</p>
-            </div>
-            <span className="preview-pill">DISABLED</span>
-          </div>
-          <div className="preview-stat">
-            <span>Margin mode</span>
-            <strong>Not connected</strong>
-          </div>
-          <div className="preview-stat">
-            <span>Leverage</span>
-            <strong>Not configured</strong>
-          </div>
-          <div className="preview-stat">
-            <span>Available margin</span>
-            <strong>—</strong>
-          </div>
-          <div className="preview-stat">
-            <span>Estimated liquidation</span>
-            <strong>—</strong>
-          </div>
-          <button className="cta preview-disabled-action" type="button" disabled>
-            Futures orders unavailable
-          </button>
-          <p className="preview-footnote">
-            No margin or position data is read or changed by this screen.
-          </p>
-        </aside>
-      </div>
-      <div className="info-cards futures-info-cards">
-        <div>
-          <LockKeyhole size={18} />
-          <strong>Position margin</strong>
-          <span>Would track collateral and open positions when implemented.</span>
-        </div>
-        <div>
-          <Clock3 size={18} />
-          <strong>Funding schedule</strong>
-          <span>No funding rate or settlement schedule is currently calculated.</span>
-        </div>
-        <div>
-          <ShieldCheck size={18} />
-          <strong>Risk controls</strong>
-          <span>Liquidation checks are not connected; no orders can be placed.</span>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-export function P2PPage() {
-  return (
-    <div className="page-content">
-      <PageHeader
-        eyebrow="PEER TO PEER"
-        title="Peer-to-peer trading."
-        description="This section is a visual prototype only."
-        action={<HelpButton slug="escrow" label="How escrow works" />}
-      />
-      <div className="demo-banner">
-        Demo UI only — advertiser listings, payments, escrow, chat, and disputes are not connected.
-      </div>
-      <div className="p2p-preview-toolbar" aria-label="P2P controls preview">
-        <span>Buy / sell filters</span>
-        <span>Asset: USDT</span>
-        <span>Payment method: Not configured</span>
-        <span className="preview-pill">PREVIEW ONLY</span>
-      </div>
-      <section className="page-card p2p-preview-board">
-        <div className="card-title-row">
-          <div>
-            <h2>Advertiser offers</h2>
-            <p>Offer details are intentionally not populated with sample listings.</p>
-          </div>
-          <span className="preview-pill">NO LIVE LISTINGS</span>
-        </div>
-        <div className="p2p-preview-content">
-          <div className="p2p-list-preview">
-            <div className="p2p-preview-columns">
-              <span>Advertiser</span>
-              <span>Price / limits</span>
-              <span>Payment</span>
-              <span>Action</span>
-            </div>
-            <div className="p2p-preview-empty">
-              <Users size={22} />
-              <div>
-                <strong>Advertiser data is not connected</strong>
-                <span>
-                  No offers, account details, or payment instructions are shown.
-                </span>
-              </div>
-            </div>
-          </div>
-          <aside className="p2p-workflow-preview">
-            <p className="eyebrow">WORKFLOW PREVIEW</p>
-            <div>
-              <span>01</span>
-              <section>
-                <strong>Choose an offer</strong>
-                <small>Advertiser records are not loaded.</small>
-              </section>
-            </div>
-            <div>
-              <span>02</span>
-              <section>
-                <strong>Complete payment</strong>
-                <small>No payment provider is connected.</small>
-              </section>
-            </div>
-            <div>
-              <span>03</span>
-              <section>
-                <strong>Release from escrow</strong>
-                <small>No assets are held or released.</small>
-              </section>
-            </div>
-          </aside>
-        </div>
-      </section>
-      <div className="info-cards">
-        <div>
-          <LockKeyhole size={18} />
-          <strong>Escrow workflow</strong>
-          <span>Illustrative only; no assets are held.</span>
-        </div>
-        <div>
-          <MessageCircle size={18} />
-          <strong>Order chat</strong>
-          <span>Messaging is not connected.</span>
-        </div>
-        <div>
-          <ShieldCheck size={18} />
-          <strong>Advertiser verification</strong>
-          <span>No advertiser records are loaded.</span>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-export function EarnPage() {
-  return (
-    <div className="page-content">
-      <PageHeader
-        eyebrow="VAULTLINE EARN"
-        title="Earn products."
-        description="This section is a visual prototype only."
-        action={<HelpButton slug="earn" label="How Earn works" />}
-      />
-      <div className="demo-banner">
-        Demo UI only — products, balances, subscriptions, and yield are not connected.
-      </div>
-      <section className="page-card earn-preview-summary">
-        <div>
-          <p className="eyebrow">ACCOUNT OVERVIEW · PREVIEW</p>
-          <h2>Earn dashboard</h2>
-          <p>
-            Balances and returns remain blank until an Earn ledger is connected.
-          </p>
-        </div>
-        <div className="earn-preview-values">
-          <div>
-            <span>Subscribed principal</span>
-            <strong>—</strong>
-            <small>Not connected</small>
-          </div>
-          <div>
-            <span>Accrued rewards</span>
-            <strong>—</strong>
-            <small>Not calculated</small>
-          </div>
-          <div>
-            <span>Next distribution</span>
-            <strong>—</strong>
-            <small>No schedule configured</small>
-          </div>
-        </div>
-      </section>
-      <div className="product-grid earn-preview-products">
-        {[
-          {
-            title: "Flexible",
-            description: "An illustrative product card for on-demand subscriptions.",
-            icon: <ShieldCheck size={17} />,
-          },
-          {
-            title: "Fixed term",
-            description: "A preview of term details and maturity information.",
-            icon: <Clock3 size={17} />,
-          },
-          {
-            title: "Staking",
-            description: "A layout for staking terms and reward schedules.",
-            icon: <LockKeyhole size={17} />,
-          },
-        ].map((product) => (
-          <article className="page-card product-card" key={product.title}>
-            <span className="product-icon">{product.icon}</span>
-            <span className="preview-pill">PREVIEW ONLY</span>
-            <h2>{product.title}</h2>
-            <p>{product.description}</p>
-            <strong className="apy">
-              — <small>APY not configured</small>
-            </strong>
-            <div>
-              <span>Minimum amount</span>
-              <b>Not configured</b>
-            </div>
-            <div>
-              <span>Subscription status</span>
-              <b>Unavailable</b>
-            </div>
-            <button className="outline-button full-button" type="button" disabled>
-              Earn subscriptions unavailable
-            </button>
-          </article>
-        ))}
-      </div>
-      <div className="info-cards earn-info-cards">
-        <div>
-          <ShieldCheck size={18} />
-          <strong>Transparent terms</strong>
-          <span>Rate, duration, and eligibility are not yet configured.</span>
-        </div>
-        <div>
-          <Clock3 size={18} />
-          <strong>Reward schedule</strong>
-          <span>No accrual or distribution job runs for this demo UI.</span>
-        </div>
-        <div>
-          <LockKeyhole size={18} />
-          <strong>Asset safety</strong>
-          <span>This preview does not lock or move wallet balances.</span>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 export function WalletPage({
   balances,
   authenticated,
   onSignIn,
+  onChanged,
 }: {
   balances: ApiBalance[];
   authenticated: boolean;
   onSignIn: () => void;
+  onChanged: () => void;
 }) {
+  const [symbol, setSymbol] = useState("USDT");
+  const [amount, setAmount] = useState("");
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
   const holdings = balances.filter((balance) => Number(balance.totalAmount) > 0);
+
+  const transfer = async (direction: "deposit" | "withdraw") => {
+    setError("");
+    setMessage("");
+    try {
+      await apiRequest(`/api/balances/${direction}`, {
+        method: "POST",
+        body: JSON.stringify({ symbol, amount }),
+      });
+      setAmount("");
+      setMessage(direction === "deposit" ? "Paper funds added." : "Paper funds removed.");
+      onChanged();
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Transfer failed");
+    }
+  };
+
+  const changePassword = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setError("");
+    setMessage("");
+    try {
+      await apiRequest("/api/auth/password", {
+        method: "POST",
+        body: JSON.stringify({ currentPassword, newPassword }),
+      });
+      setCurrentPassword("");
+      setNewPassword("");
+      setMessage("Password updated.");
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Unable to change password");
+    }
+  };
 
   return (
     <div className="page-content">
       <PageHeader
         eyebrow="WALLET"
         title="Account balances."
-        description="Balances and locked funds are loaded from PostgreSQL."
+        description="Paper deposits and withdrawals update the account that places orders."
         action={
           !authenticated && (
             <button className="cta small-cta" onClick={onSignIn}>
@@ -900,6 +561,57 @@ export function WalletPage({
           </div>
         </section>
       )}
+      {authenticated && (
+        <section className="page-card">
+          <div className="card-title-row">
+            <div>
+              <h2>Paper funds</h2>
+              <p>Add or remove practice balances. Locked funds stay reserved for open orders.</p>
+            </div>
+          </div>
+          <form
+            className="auth-card"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void transfer("deposit");
+            }}
+          >
+            <label>
+              Asset
+              <input value={symbol} onChange={(event) => setSymbol(event.target.value.toUpperCase())} required />
+            </label>
+            <label>
+              Amount
+              <input value={amount} onChange={(event) => setAmount(event.target.value)} inputMode="decimal" required />
+            </label>
+            <div className="landing-actions">
+              <button className="cta" type="submit">Add paper funds</button>
+              <button className="outline-button" type="button" onClick={() => void transfer("withdraw")}>
+                Remove paper funds
+              </button>
+            </div>
+          </form>
+          <form onSubmit={changePassword}>
+            <div className="card-title-row">
+              <div>
+                <h2>Change password</h2>
+                <p>This works while you are signed in, without email.</p>
+              </div>
+            </div>
+            <label>
+              Current password
+              <input type="password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} minLength={8} required />
+            </label>
+            <label>
+              New password
+              <input type="password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} minLength={8} required />
+            </label>
+            <button className="outline-button" type="submit">Update password</button>
+          </form>
+          {message && <p>{message}</p>}
+          {error && <p className="field-error" role="alert">{error}</p>}
+        </section>
+      )}
     </div>
   );
 }
@@ -910,31 +622,85 @@ export function AuthPage({
   onAuthenticated: (user: CurrentUser) => void;
 }) {
   const [registering, setRegistering] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [resetCode, setResetCode] = useState("");
+  const [verificationCode, setVerificationCode] = useState("");
+  const [pendingUser, setPendingUser] = useState<CurrentUser | null>(null);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(false);
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setError("");
+    setNotice("");
     setLoading(true);
     try {
-      const result = await apiRequest<{ user: CurrentUser }>(
-        `/api/auth/${registering ? "register" : "login"}`,
-        {
+      if (resetting) {
+        if (resetCode) {
+          await apiRequest("/api/auth/reset", {
+            method: "POST",
+            body: JSON.stringify({ username, code: resetCode, newPassword: password }),
+          });
+          setResetting(false);
+          setResetCode("");
+          setPassword("");
+          setNotice("Password reset. Sign in with the new password.");
+          return;
+        }
+        await apiRequest("/api/auth/forgot", {
           method: "POST",
-          body: JSON.stringify({ username, password }),
-        },
-      );
-      onAuthenticated(result.user);
+          body: JSON.stringify({ username }),
+        });
+        setNotice("If that email is registered, a reset code has been sent.");
+        return;
+      }
+      const result = await apiRequest<{
+        user: CurrentUser;
+        token?: string;
+        verificationCode?: string;
+      }>(`/api/auth/${registering ? "register" : "login"}`, {
+        method: "POST",
+        body: JSON.stringify({ username, password }),
+      });
+      saveSessionToken(result.token);
       setPassword("");
+      if (result.verificationCode || result.user.emailVerified === false) {
+        setPendingUser(result.user);
+        setVerificationCode(result.verificationCode ?? "");
+        setNotice(
+          result.verificationCode
+            ? "Email delivery is not configured, so the verification code is shown here."
+            : "Enter the verification code sent to your email.",
+        );
+        return;
+      }
+      onAuthenticated(result.user);
     } catch (requestError) {
       setError(
         requestError instanceof Error
           ? requestError.message
           : "Unable to authenticate",
       );
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const verify = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setError("");
+    setLoading(true);
+    try {
+      const result = await apiRequest<{ user: CurrentUser }>("/api/auth/verify", {
+        method: "POST",
+        body: JSON.stringify({ code: verificationCode }),
+      });
+      onAuthenticated(result.user);
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Unable to verify the account");
     } finally {
       setLoading(false);
     }
@@ -949,10 +715,31 @@ export function AuthPage({
       </div>
       <section className="auth-card">
         <div className="auth-card-head">
-          <p className="eyebrow">{registering ? "CREATE ACCOUNT" : "WELCOME BACK"}</p>
-          <h1>{registering ? "Create your account." : "Sign in to your terminal."}</h1>
+          <p className="eyebrow">{pendingUser ? "VERIFY EMAIL" : resetting ? "RESET PASSWORD" : registering ? "CREATE ACCOUNT" : "WELCOME BACK"}</p>
+          <h1>
+            {pendingUser
+              ? "Confirm this account."
+              : resetting
+                ? "Reset your password."
+                : registering
+                  ? "Create your account."
+                  : "Sign in to your terminal."}
+          </h1>
           <p>Account credentials are verified by the exchange backend.</p>
         </div>
+        {pendingUser ? (
+          <form onSubmit={verify}>
+            <label>
+              Verification code
+              <input value={verificationCode} onChange={(event) => setVerificationCode(event.target.value)} required />
+            </label>
+            {notice && <p>{notice}</p>}
+            {error && <p className="field-error" role="alert">{error}</p>}
+            <button className="cta" type="submit" disabled={loading}>
+              {loading ? "Please wait…" : "Verify email"}
+            </button>
+          </form>
+        ) : (
         <form onSubmit={submit}>
           <label>
             Email or username
@@ -965,6 +752,7 @@ export function AuthPage({
               required
             />
           </label>
+          {!resetting && (
           <label>
             Password
             <input
@@ -977,12 +765,27 @@ export function AuthPage({
               required
             />
           </label>
+          )}
+          {resetting && (
+            <>
+              <label>
+                Reset code
+                <input value={resetCode} onChange={(event) => setResetCode(event.target.value)} />
+              </label>
+              <label>
+                New password
+                <input type="password" value={password} onChange={(event) => setPassword(event.target.value)} minLength={8} required={Boolean(resetCode)} />
+              </label>
+            </>
+          )}
+          {notice && <p>{notice}</p>}
           {error && <p className="field-error" role="alert">{error}</p>}
           <button className="cta" type="submit" disabled={loading}>
-            {loading ? "Please wait…" : registering ? "Create account" : "Sign in"}
+            {loading ? "Please wait…" : resetting ? (resetCode ? "Set new password" : "Send reset code") : registering ? "Create account" : "Sign in"}
             <ChevronRight size={14} />
           </button>
         </form>
+        )}
         <p className="auth-foot">
           {registering ? "Already registered?" : "New to VAULTLINE?"}{" "}
           <button
@@ -990,15 +793,29 @@ export function AuthPage({
             className="row-action"
             onClick={() => {
               setRegistering((value) => !value);
+              setResetting(false);
               setError("");
             }}
           >
             {registering ? "Sign in" : "Create an account"}
           </button>
+          {!registering && (
+            <button
+              type="button"
+              className="row-action"
+              onClick={() => {
+                setResetting((value) => !value);
+                setError("");
+                setNotice("");
+              }}
+            >
+              {resetting ? "Back to sign in" : "Forgot password"}
+            </button>
+          )}
         </p>
       </section>
       <p className="auth-demo">
-        <ShieldCheck size={13} /> Passwords are hashed; the session uses an httpOnly cookie.
+        <ShieldCheck size={13} /> The session is stored in this browser and sent with each request.
       </p>
     </div>
   );

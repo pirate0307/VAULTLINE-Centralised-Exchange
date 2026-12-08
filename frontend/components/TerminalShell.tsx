@@ -27,25 +27,20 @@ import { z } from "zod";
 import { BRAND } from "../config/brand";
 import {
   apiRequest,
+  clearSessionToken,
   invalidateApiBaseUrl,
   resolveWebSocketUrl,
 } from "../src/lib/api";
-import { BINANCE_ENDPOINTS } from "../src/features/market-feed/config/endpoints";
 import {
   AuthPage,
-  CHART_MARKETS,
-  EarnPage,
-  FuturesPage,
   HomePage,
   MarketsPage,
-  P2PPage,
-  TRADABLE_MARKETS,
   WalletPage,
   type ApiBalance,
   type ApiMarket,
   type CurrentUser,
 } from "./ProductPages";
-import { MarketFeedPanel } from "../src/features/market-feed";
+import { AdminPage, EarnPage, FuturesPage, P2PPage } from "./PlatformPages";
 
 type PageName =
   | "Home"
@@ -55,6 +50,7 @@ type PageName =
   | "P2P"
   | "Earn"
   | "Wallet"
+  | "Admin"
   | "Auth";
 type AuthReturnPage = Exclude<PageName, "Auth">;
 
@@ -123,15 +119,6 @@ function formatPricePrecision(value: string, precision: number): string {
   return `${whole}.${fraction.slice(0, precision).padEnd(precision, "0")}`;
 }
 
-function mergeChartPoints(
-  existing: ChartPoint[],
-  incoming: ChartPoint[],
-): ChartPoint[] {
-  const points = new Map(existing.map((point) => [point.time, point]));
-  for (const point of incoming) points.set(point.time, point);
-  return [...points.values()].sort((a, b) => a.time - b.time).slice(-300);
-}
-
 function Chart({
   symbol,
   trades,
@@ -195,110 +182,23 @@ function Chart({
     };
   }, []);
 
-  useEffect(() => {
-    let active = true;
-    let socket: WebSocket | null = null;
-    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-    let retries = 0;
-    let hostIndex = 0;
-    let streamLive = false;
-    const controller = new AbortController();
-    const normalizedSymbol = symbol.toLowerCase();
-
-    setExternalPoints([]);
-    setSourceStatus("connecting");
-    onExternalPrice(null);
-
-    const loadHistory = async () => {
-      for (const host of BINANCE_ENDPOINTS.rest) {
-        try {
-          const response = await fetch(
-            `${host}/api/v3/klines?symbol=${symbol}&interval=1m&limit=500`,
-            { signal: controller.signal, cache: "no-store" },
-          );
-          if (!response.ok) continue;
-          const rows = (await response.json()) as unknown[][];
-          const points = rows.flatMap((row) => {
-            if (!Array.isArray(row) || row.length <= 4) return [];
-            const time = Math.floor(Number(row[0]) / 1000);
-            const value = Number(row[4]);
-            return Number.isFinite(time) && Number.isFinite(value)
-              ? [{ time, value }]
-              : [];
-          });
-          if (points.length > 0 && active) {
-            setExternalPoints((current) => mergeChartPoints(points, current));
-            onExternalPrice(String(points[points.length - 1].value));
-            return;
-          }
-        } catch {
-          if (controller.signal.aborted) return;
-        }
-      }
-      if (active && !streamLive) {
-        setSourceStatus("waiting for live candles");
-      }
-    };
-
-    const scheduleReconnect = () => {
-      if (!active || reconnectTimer) return;
-      streamLive = false;
-      hostIndex = (hostIndex + 1) % BINANCE_ENDPOINTS.websocket.length;
-      setSourceStatus("reconnecting");
-      reconnectTimer = setTimeout(() => {
-        reconnectTimer = null;
-        connect();
-      }, Math.min(15000, 1000 * 2 ** retries++));
-    };
-
-    const connect = () => {
-      if (!active) return;
-      try {
-        const connectedSocket = new WebSocket(
-          `${BINANCE_ENDPOINTS.websocket[hostIndex]}/ws/${normalizedSymbol}@kline_1m`,
-        );
-        socket = connectedSocket;
-        connectedSocket.onopen = () => {
-          streamLive = true;
-          retries = 0;
-          setSourceStatus("live");
-        };
-        connectedSocket.onmessage = (message) => {
-          try {
-            const event = JSON.parse(String(message.data)) as {
-              e?: string;
-              k?: { t?: number; c?: string };
-            };
-            const time = Math.floor(Number(event.k?.t) / 1000);
-            const value = Number(event.k?.c);
-            if (event.e !== "kline" || !Number.isFinite(time) || !Number.isFinite(value)) {
-              return;
-            }
-            const point = { time, value };
-            streamLive = true;
-            setExternalPoints((current) => mergeChartPoints(current, [point]));
-            onExternalPrice(String(event.k?.c));
-            setSourceStatus("live");
-          } catch (error) {
-            console.error("Invalid Binance candle message:", error);
-          }
-        };
-        connectedSocket.onerror = () => connectedSocket.close();
-        connectedSocket.onclose = scheduleReconnect;
-      } catch {
-        scheduleReconnect();
-      }
-    };
-
-    void loadHistory();
-    connect();
-    return () => {
-      active = false;
-      controller.abort();
-      if (reconnectTimer) clearTimeout(reconnectTimer);
-      socket?.close();
-    };
-  }, [symbol, onExternalPrice]);
+    useEffect(() => {
+    const points = [...trades]
+      .map((trade) => {
+        const time = Math.floor(new Date(trade.executed_at).getTime() / 1000);
+        const value = Number(trade.price);
+        return Number.isFinite(time) && Number.isFinite(value) ? { time, value } : null;
+      })
+      .filter((point): point is ChartPoint => point !== null)
+      .sort((a, b) => a.time - b.time);
+    const unique = new Map<number, ChartPoint>();
+    for (const point of points) unique.set(point.time, point);
+    const next = [...unique.values()];
+    setExternalPoints(next);
+    const last = next[next.length - 1];
+    onExternalPrice(last ? String(last.value) : null);
+    setSourceStatus(next.length > 0 ? "VAULTLINE trades" : "waiting for VAULTLINE trades");
+  }, [trades, symbol, onExternalPrice]);
 
   useEffect(() => {
     if (!seriesRef.current || !chartRef.current) return;
@@ -347,10 +247,10 @@ function Chart({
       <div
         ref={containerRef}
         className="real-chart"
-        aria-label={`${symbol} live Binance price chart`}
+        aria-label={`${symbol} VAULTLINE trade chart`}
       />
       <div className="chart-mode-note">
-        Binance 1m · External Reference · {sourceStatus}
+        VAULTLINE trades · {sourceStatus}
       </div>
       <div className="chart-trade-legend">
         <i /> VAULTLINE execution markers
@@ -388,6 +288,7 @@ export function TerminalShell() {
   const [openOrders, setOpenOrders] = useState<ApiOrder[]>([]);
   const [orderHistory, setOrderHistory] = useState<ApiOrder[]>([]);
   const [user, setUser] = useState<CurrentUser | null>(null);
+  const [verificationCode, setVerificationCode] = useState("");
   const [historyTab, setHistoryTab] = useState<HistoryTab>("Open orders");
   const [connection, setConnection] = useState("connecting");
   const [refreshVersion, setRefreshVersion] = useState(0);
@@ -420,34 +321,25 @@ export function TerminalShell() {
   const selectedMarket = markets.find(
     (market) => String(market.marketId) === selectedMarketId,
   );
-  const selectedChartMarket = CHART_MARKETS.find(
-    (market) => market.symbol === chartSymbol,
-  );
   const chartBaseAsset = chartSymbol.split("/")[0];
   const chartQuoteAsset = chartSymbol.split("/")[1];
   const isTradableMarket = Boolean(
-    selectedMarket &&
-      selectedMarket.symbol === chartSymbol &&
-      TRADABLE_MARKETS.has(chartSymbol),
+    selectedMarket && selectedMarket.symbol === chartSymbol,
   );
   const tradingUnavailableMessage =
     marketsStatus === "loading"
       ? "Loading active VAULTLINE markets. Trading is temporarily unavailable."
       : marketsStatus === "error"
         ? "VAULTLINE market data is unavailable. Check the API connection."
-        : TRADABLE_MARKETS.has(chartSymbol)
-          ? `${chartSymbol} requires an active VAULTLINE market before trading.`
-          : `${chartSymbol} is not supported for VAULTLINE trading.`;
+        : `${chartSymbol} requires an active VAULTLINE market before trading.`;
   const bookUnavailableMessage =
     marketsStatus === "loading"
       ? "Waiting for market data."
       : marketsStatus === "error"
         ? "VAULTLINE markets could not be loaded. Check the API connection."
-        : TRADABLE_MARKETS.has(chartSymbol)
-          ? selectedMarket
-            ? `No resting orders are currently available for ${chartSymbol}.`
-            : `No active VAULTLINE market is configured for ${chartSymbol}.`
-          : `${chartSymbol} is not supported by the VAULTLINE order book.`;
+        : selectedMarket
+          ? `No resting orders are currently available for ${chartSymbol}.`
+          : `No active VAULTLINE market is configured for ${chartSymbol}.`;
   const price = watch("price") ?? "";
   const amount = watch("amount") ?? "";
   const numericTotal =
@@ -499,10 +391,12 @@ export function TerminalShell() {
         setPageError("");
         const desiredSymbol = chartSymbolRef.current;
         const matchingMarket = nextMarkets.find(
-          (market) =>
-            market.symbol === desiredSymbol &&
-            TRADABLE_MARKETS.has(market.symbol),
-        );
+          (market) => market.symbol === desiredSymbol,
+        ) ?? nextMarkets[0];
+        if (matchingMarket && matchingMarket.symbol !== desiredSymbol) {
+          chartSymbolRef.current = matchingMarket.symbol;
+          setChartSymbol(matchingMarket.symbol);
+        }
         setSelectedMarketId((current) => {
           const currentMarket = nextMarkets.find(
             (market) => String(market.marketId) === current,
@@ -699,7 +593,7 @@ export function TerminalShell() {
             selectedMarket.pricePrecision,
           ),
         );
-        setNotice("External Reference price copied into the limit price.");
+        setNotice("VAULTLINE price copied into the limit price.");
       }
     };
     window.addEventListener("market-feed:select-price", selectReferencePrice);
@@ -796,13 +690,14 @@ export function TerminalShell() {
   };
 
   const logout = async () => {
+    clearSessionToken();
+    setUser(null);
+    setActivePage("Home");
     try {
       await apiRequest("/api/auth/logout", { method: "POST" });
-      setUser(null);
-      setActivePage("Home");
       setNotice("Signed out.");
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Unable to sign out");
+      setNotice(error instanceof Error ? error.message : "Signed out on this browser.");
     }
   };
 
@@ -842,28 +737,16 @@ export function TerminalShell() {
     setExternalPrice(null);
     resetField("price");
     resetField("amount");
-    const activeMarket = TRADABLE_MARKETS.has(symbol)
-      ? markets.find((market) => market.symbol === symbol)
-      : undefined;
+    const activeMarket = markets.find((market) => market.symbol === symbol);
     setSelectedMarketId(
       activeMarket ? String(activeMarket.marketId) : "",
     );
-    setNotice(
-      TRADABLE_MARKETS.has(symbol) && activeMarket
-        ? ""
-        : TRADABLE_MARKETS.has(symbol)
-          ? `${symbol} requires an active VAULTLINE market before trading.`
-          : `${symbol} is not supported for VAULTLINE trading.`,
-    );
+    setNotice(activeMarket ? "" : `${symbol} is not an active VAULTLINE market.`);
   };
 
   const selectMarket = (marketId: number) => {
     const market = markets.find((item) => item.marketId === marketId);
     if (!market) return;
-    if (!CHART_MARKETS.some((item) => item.symbol === market.symbol)) {
-      setNotice(`${market.symbol} is not supported by this terminal.`);
-      return;
-    }
     selectChartMarket(market.symbol);
     navigateToPage("Trade");
   };
@@ -999,15 +882,40 @@ export function TerminalShell() {
         />
       );
     }
-    if (activePage === "Futures") return <FuturesPage />;
-    if (activePage === "P2P") return <P2PPage />;
-    if (activePage === "Earn") return <EarnPage />;
+    if (activePage === "Futures") {
+      return (
+        <FuturesPage
+          markets={markets}
+          authenticated={Boolean(user)}
+          onSignIn={() => openSignIn("Futures")}
+        />
+      );
+    }
+    if (activePage === "P2P") {
+      return (
+        <P2PPage
+          authenticated={Boolean(user)}
+          userId={user?.id}
+          onSignIn={() => openSignIn("P2P")}
+        />
+      );
+    }
+    if (activePage === "Earn") {
+      return (
+        <EarnPage
+          authenticated={Boolean(user)}
+          onSignIn={() => openSignIn("Earn")}
+        />
+      );
+    }
+    if (activePage === "Admin") return <AdminPage />;
     if (activePage === "Wallet") {
       return (
         <WalletPage
           balances={balances}
           authenticated={Boolean(user)}
           onSignIn={() => openSignIn("Wallet")}
+          onChanged={refreshAccount}
         />
       );
     }
@@ -1053,6 +961,14 @@ export function TerminalShell() {
               {item}
             </button>
           ))}
+          {user?.isAdmin && (
+            <button
+              className={activePage === "Admin" ? "selected" : ""}
+              onClick={() => navigateToPage("Admin")}
+            >
+              Admin
+            </button>
+          )}
         </nav>
         <div className="top-actions">
           {activePage !== "Home" && (
@@ -1087,10 +1003,51 @@ export function TerminalShell() {
         </div>
       </header>
 
-      {activePage !== "Home" && (
+      {user && user.emailVerified === false && activePage !== "Auth" && (
         <div className="demo-banner">
           <span className="status-dot" />
-          Spot limit and market orders use VAULTLINE data. Futures, P2P, and Earn are demo UI only.
+          Verify your email before placing orders.
+          <input
+            aria-label="Verification code"
+            value={verificationCode}
+            onChange={(event) => setVerificationCode(event.target.value)}
+            placeholder="Code"
+          />
+          <button
+            type="button"
+            className="row-action"
+            onClick={() => {
+              void apiRequest<{ user: CurrentUser }>("/api/auth/verify", {
+                method: "POST",
+                body: JSON.stringify({ code: verificationCode }),
+              }).then((result) => {
+                setUser(result.user);
+                setVerificationCode("");
+                setNotice("Email verified.");
+              }).catch((error: unknown) => {
+                setNotice(error instanceof Error ? error.message : "Unable to verify the account");
+              });
+            }}
+          >
+            Verify
+          </button>
+          <button
+            type="button"
+            className="row-action"
+            onClick={() => {
+              void apiRequest<{ verificationCode?: string }>("/api/auth/verify/request", { method: "POST" })
+                .then((result) => {
+                  setNotice(result.verificationCode
+                    ? `Verification code: ${result.verificationCode}`
+                    : "Verification code sent to your email.");
+                })
+                .catch((error: unknown) => {
+                  setNotice(error instanceof Error ? error.message : "Unable to send a verification code");
+                });
+            }}
+          >
+            Send code
+          </button>
         </div>
       )}
 
@@ -1135,7 +1092,7 @@ export function TerminalShell() {
             <span>WebSocket <b>{connection}</b></span>
             <span>{user ? `Signed in · ${user.username}` : "Not signed in"}</span>
             <span className="footer-spacer" />
-            <span>v1 demo</span>
+            <span>VAULTLINE</span>
           </footer>
         </>
       ) : (
@@ -1152,15 +1109,19 @@ export function TerminalShell() {
                     <p>
                       {isTradableMarket
                         ? "VAULTLINE trading enabled"
-                        : "External chart · VAULTLINE trading coming soon"}
+                        : "Waiting for an active VAULTLINE market"}
                     </p>
                   </div>
                 </div>
                 <div className="pair-stats">
                   <div>
-                    <span>Live External Reference</span>
+                    <span>Last VAULTLINE trade</span>
                     <strong>
-                      {externalPrice ? compactAmount(externalPrice) : "—"}
+                      {externalPrice
+                        ? compactAmount(externalPrice)
+                        : selectedMarket?.lastPrice
+                          ? compactAmount(selectedMarket.lastPrice)
+                          : "—"}
                     </strong>
                   </div>
                   <div>
@@ -1181,35 +1142,22 @@ export function TerminalShell() {
                 role="group"
                 aria-label="Chart market"
               >
-                {CHART_MARKETS.map((market) => {
-                  const tradable = Boolean(
-                    marketsStatus === "ready" &&
-                      TRADABLE_MARKETS.has(market.symbol) &&
-                      markets.some((item) => item.symbol === market.symbol),
-                  );
-                  return (
+                {markets.map((market) => (
                     <button
                       type="button"
-                      key={market.symbol}
+                      key={market.marketId}
                       className={chartSymbol === market.symbol ? "selected" : ""}
                       aria-pressed={chartSymbol === market.symbol}
                       onClick={() => selectChartMarket(market.symbol)}
                     >
                       <span>{market.symbol}</span>
-                      <small>
-                        {tradable
-                          ? "VAULTLINE spot"
-                          : marketsStatus === "error"
-                            ? "Status unavailable"
-                            : "External reference"}
-                      </small>
+                      <small>VAULTLINE spot</small>
                     </button>
-                  );
-                })}
+                ))}
               </div>
               <div className="toolbar">
                 <div className="tool-group">
-                  <span>Live Binance 1m reference chart</span>
+                  <span>VAULTLINE trade chart</span>
                   <span className="divider" />
                   <span>VAULTLINE executions: {marketTrades.length}</span>
                 </div>
@@ -1225,7 +1173,7 @@ export function TerminalShell() {
               </div>
               <div className="chart-area">
                 <Chart
-                  symbol={selectedChartMarket?.binanceSymbol ?? "BTCUSDT"}
+                  symbol={chartSymbol}
                   trades={marketTrades}
                   onExternalPrice={setExternalPrice}
                 />
@@ -1502,14 +1450,11 @@ export function TerminalShell() {
             <span>{user ? `Account · ${user.username}` : "Sign in to place orders"}</span>
             <span className="footer-spacer" />
             <span>Internal book and trades</span>
-            <span>v1 demo</span>
+            <span>VAULTLINE</span>
           </footer>
         </>
       )}
     </main>
-    {activePage === "Trade" && (
-      <MarketFeedPanel pair={selectedChartMarket?.binanceSymbol ?? "BTCUSDT"} />
-    )}
     </>
   );
 }

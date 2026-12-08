@@ -67,6 +67,7 @@ describe('auth cookie policy', () => {
         secure: true,
         sameSite: 'none',
         path: '/',
+        partitioned: true,
       }),
     );
     expect(res.clearCookie).toHaveBeenCalledWith(

@@ -10,6 +10,10 @@ import balanceRoutes from './routes/balance.js';
 import orderRoutes from './routes/order.js'
 import publicRoutes from './routes/public.js'
 import helpRoutes from './routes/help.js';
+import futuresRoutes from './routes/futures.js';
+import p2pRoutes from './routes/p2p.js';
+import earnRoutes from './routes/earn.js';
+import adminRoutes from './routes/admin.js';
 import { assertAuthConfigured } from './middleware/auth.js';
 import { dbPool } from './config/db.js';
 import { redisClient } from './config/redis.js';
@@ -60,6 +64,10 @@ app.use('/api/balances',balanceRoutes);
 app.use('/api/orders',orderRoutes);
 app.use('/api/public',publicRoutes)
 app.use('/api/help', helpRoutes);
+app.use('/api/futures', futuresRoutes);
+app.use('/api/p2p', p2pRoutes);
+app.use('/api/earn', earnRoutes);
+app.use('/api/admin', adminRoutes);
 
 //Health check route
 app.get('/health',(req,res)  => {

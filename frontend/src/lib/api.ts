@@ -93,6 +93,23 @@ export function invalidateApiBaseUrl(): void {
   resolvedApiBaseUrl = null;
 }
 
+const SESSION_TOKEN_KEY = "vaultline_token";
+
+export function saveSessionToken(token: string | undefined): void {
+  if (typeof window === "undefined" || !token) return;
+  window.localStorage.setItem(SESSION_TOKEN_KEY, token);
+}
+
+export function clearSessionToken(): void {
+  if (typeof window === "undefined") return;
+  window.localStorage.removeItem(SESSION_TOKEN_KEY);
+}
+
+function readSessionToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return window.localStorage.getItem(SESSION_TOKEN_KEY);
+}
+
 export async function resolveWebSocketUrl(): Promise<string> {
   const configuredWebSocketUrl = process.env.NEXT_PUBLIC_WS_URL;
   if (configuredWebSocketUrl) {
@@ -114,6 +131,10 @@ export async function apiRequest<T>(
   const headers = new Headers(init.headers);
   if (init.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
+  }
+  const sessionToken = readSessionToken();
+  if (sessionToken && !headers.has("Authorization")) {
+    headers.set("Authorization", `Bearer ${sessionToken}`);
   }
 
   const request = (url: string) =>

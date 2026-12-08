@@ -1,7 +1,6 @@
 import dotenv from 'dotenv';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import bcrypt from 'bcryptjs';
 import { dbPool } from '../config/db.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -13,8 +12,6 @@ async function seedDatabase() {
     throw new Error('Development seed data must not be added in production');
   }
 
-  const buyerPasswordHash = await bcrypt.hash('VaultlineBuyer123!', 12);
-  const sellerPasswordHash = await bcrypt.hash('VaultlineSeller123!', 12);
   const client = await dbPool.connect();
 
   try {
@@ -74,55 +71,8 @@ async function seedDatabase() {
       [btcId, ethId, solId, xrpId, bnbId, usdtId],
     );
 
-    const userIds = new Map<string, number>();
-    const demoUsers: Array<[string, string]> = [
-      ['demo-buyer', buyerPasswordHash],
-      ['demo-seller', sellerPasswordHash],
-    ];
-    for (const [username, passwordHash] of demoUsers) {
-      const insertedUser = await client.query(
-        `INSERT INTO users (username, password_hash)
-         VALUES ($1, $2)
-         ON CONFLICT (username)
-         DO UPDATE SET password_hash = EXCLUDED.password_hash
-         RETURNING id`,
-        [username, passwordHash],
-      );
-      const userResult = insertedUser.rows[0];
-
-      if (!userResult) {
-        throw new Error(`Failed to resolve development user ${username}`);
-      }
-      userIds.set(username, userResult.id);
-    }
-
-    const buyerId = userIds.get('demo-buyer');
-    const sellerId = userIds.get('demo-seller');
-    if (buyerId === undefined || sellerId === undefined) {
-      throw new Error('Failed to resolve development users');
-    }
-
-    await client.query(
-      `INSERT INTO balances (user_id, asset_id, total_amount, locked_amount)
-       VALUES
-         ($1, $2, 100000, 0),
-         ($1, $3, 10, 0),
-         ($1, $4, 100, 0),
-         ($1, $6, 1000, 0),
-         ($1, $7, 10000, 0),
-         ($1, $8, 100, 0),
-         ($5, $2, 100000, 0),
-         ($5, $3, 10, 0),
-         ($5, $4, 100, 0),
-         ($5, $6, 1000, 0),
-         ($5, $7, 10000, 0),
-         ($5, $8, 100, 0)
-       ON CONFLICT (user_id, asset_id) DO NOTHING`,
-      [buyerId, usdtId, btcId, ethId, sellerId, solId, xrpId, bnbId],
-    );
-
     await client.query('COMMIT');
-    console.log('Development assets, five spot markets, users, and balances are ready.');
+    console.log('Development assets and spot markets are ready. No demo accounts were created.');
   } catch (error) {
     await client.query('ROLLBACK');
     console.error('Development seeding failed:', error);

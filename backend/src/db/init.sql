@@ -260,3 +260,103 @@ FROM (
 JOIN stocks base ON base.symbol = seed.base_symbol
 JOIN stocks quote ON quote.symbol = seed.quote_symbol
 ON CONFLICT (symbol) DO UPDATE SET status = 'ACTIVE';
+
+ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT FALSE;
+UPDATE users
+SET email_verified = TRUE
+WHERE position('@' IN username) = 0
+  AND email_verified = FALSE;
+
+CREATE TABLE IF NOT EXISTS auth_tokens (
+    id BIGSERIAL PRIMARY KEY,
+    user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    purpose VARCHAR(24) NOT NULL CHECK (purpose IN ('verify-email', 'reset-password')),
+    token_hash TEXT NOT NULL UNIQUE,
+    expires_at TIMESTAMPTZ NOT NULL,
+    used_at TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS wallet_transfers (
+    id BIGSERIAL PRIMARY KEY,
+    user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    asset_id INT NOT NULL REFERENCES stocks(id),
+    direction VARCHAR(8) NOT NULL CHECK (direction IN ('DEPOSIT', 'WITHDRAW')),
+    amount NUMERIC(28,8) NOT NULL CHECK (amount > 0),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS futures_positions (
+    id BIGSERIAL PRIMARY KEY,
+    user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    market_id INT NOT NULL REFERENCES markets(id),
+    side VARCHAR(5) NOT NULL CHECK (side IN ('LONG', 'SHORT')),
+    leverage INT NOT NULL CHECK (leverage BETWEEN 1 AND 20),
+    quantity NUMERIC(28,8) NOT NULL CHECK (quantity > 0),
+    entry_price NUMERIC(28,8) NOT NULL CHECK (entry_price > 0),
+    margin NUMERIC(28,8) NOT NULL CHECK (margin > 0),
+    status VARCHAR(16) NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN', 'CLOSED', 'LIQUIDATED')),
+    opened_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    closed_at TIMESTAMPTZ,
+    close_price NUMERIC(28,8),
+    realized_pnl NUMERIC(28,8)
+);
+
+CREATE TABLE IF NOT EXISTS p2p_offers (
+    id BIGSERIAL PRIMARY KEY,
+    user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    asset_id INT NOT NULL REFERENCES stocks(id),
+    side VARCHAR(4) NOT NULL CHECK (side IN ('BUY', 'SELL')),
+    price NUMERIC(28,8) NOT NULL CHECK (price > 0),
+    total_amount NUMERIC(28,8) NOT NULL CHECK (total_amount > 0),
+    remaining NUMERIC(28,8) NOT NULL CHECK (remaining >= 0),
+    payment_method VARCHAR(80) NOT NULL,
+    status VARCHAR(16) NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN', 'CLOSED', 'CANCELLED')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS p2p_trades (
+    id BIGSERIAL PRIMARY KEY,
+    offer_id BIGINT NOT NULL REFERENCES p2p_offers(id),
+    buyer_id INT NOT NULL REFERENCES users(id),
+    seller_id INT NOT NULL REFERENCES users(id),
+    asset_id INT NOT NULL REFERENCES stocks(id),
+    amount NUMERIC(28,8) NOT NULL CHECK (amount > 0),
+    price NUMERIC(28,8) NOT NULL CHECK (price > 0),
+    status VARCHAR(16) NOT NULL DEFAULT 'ESCROW' CHECK (status IN ('ESCROW', 'PAID', 'RELEASED', 'CANCELLED', 'DISPUTED')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS earn_products (
+    id SERIAL PRIMARY KEY,
+    asset_id INT NOT NULL REFERENCES stocks(id),
+    name VARCHAR(40) NOT NULL,
+    apy NUMERIC(8,4) NOT NULL CHECK (apy >= 0),
+    lock_days INT NOT NULL CHECK (lock_days >= 0),
+    min_amount NUMERIC(28,8) NOT NULL CHECK (min_amount > 0),
+    UNIQUE (asset_id, name)
+);
+
+CREATE TABLE IF NOT EXISTS earn_subscriptions (
+    id BIGSERIAL PRIMARY KEY,
+    user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    product_id INT NOT NULL REFERENCES earn_products(id),
+    principal NUMERIC(28,8) NOT NULL CHECK (principal > 0),
+    accrued NUMERIC(28,8) NOT NULL DEFAULT 0 CHECK (accrued >= 0),
+    status VARCHAR(16) NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'REDEEMED')),
+    started_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    last_accrual_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    redeemed_at TIMESTAMPTZ
+);
+
+INSERT INTO earn_products (asset_id, name, apy, lock_days, min_amount)
+SELECT id, 'Flexible', 0.0500, 0, 10 FROM stocks WHERE symbol = 'USDT'
+ON CONFLICT (asset_id, name) DO NOTHING;
+
+INSERT INTO earn_products (asset_id, name, apy, lock_days, min_amount)
+SELECT id, 'Fixed 30 days', 0.0300, 30, 0.001 FROM stocks WHERE symbol = 'BTC'
+ON CONFLICT (asset_id, name) DO NOTHING;
+
+INSERT INTO earn_products (asset_id, name, apy, lock_days, min_amount)
+SELECT id, 'Flexible', 0.0400, 0, 0.01 FROM stocks WHERE symbol = 'ETH'
+ON CONFLICT (asset_id, name) DO NOTHING;

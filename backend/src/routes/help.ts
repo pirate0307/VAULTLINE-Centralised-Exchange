@@ -19,7 +19,7 @@ const articles: Record<string, HelpArticle> = {
       'Complete payment outside the exchange using the agreed payment rail, then select “Payment sent”.',
       'The seller verifies the payment and releases the crypto. If there is a dispute, support can review the order record.',
     ],
-    demoNotice: 'This frontend currently shows the escrow flow only. No funds, payment confirmation, or dispute is processed in the demo.',
+    demoNotice: 'A sell offer locks the seller’s crypto. A buy offer locks the buyer’s USDT. The buyer marks payment, and the seller or an operator releases escrow.',
   },
   futures: {
     slug: 'futures',
@@ -31,7 +31,7 @@ const articles: Record<string, HelpArticle> = {
       'A long benefits from rising prices; a short benefits from falling prices.',
       'Monitor maintenance margin and liquidation price. Closing a position realizes its PnL.',
     ],
-    demoNotice: 'This frontend only simulates the position controls. The matching engine and liquidation service are not connected.',
+    demoNotice: 'Futures use the latest VAULTLINE spot trade as the mark price. Margin is locked in the quote asset, and a position liquidates when the loss reaches that margin.',
   },
   earn: {
     slug: 'earn',
@@ -43,7 +43,7 @@ const articles: Record<string, HelpArticle> = {
       'Yield is calculated by the eventual Earn service and may change with product conditions.',
       'Redeem after the lock period or under the product’s flexible redemption rules.',
     ],
-    demoNotice: 'These products are illustrative. No subscription, yield accrual, or asset transfer occurs in the demo.',
+    demoNotice: 'Subscribing locks the principal. Rewards accrue from the product APY and are paid into the wallet when you redeem after the lock period.',
   },
 };
 
